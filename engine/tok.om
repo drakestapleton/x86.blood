@@ -1,0 +1,376 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note The SmolLM tokenizer: single digits, then GPT-2's word rule, then byte pairs merged lowest rank first.
+
+global ctIn uchar *
+global ctInN ulong 1
+global ctIds uint *
+global ctN ulong 1
+global ctCp ulong 1
+global ctSize ulong 1
+global ctLet uint 4096
+global ctNum uint 1024
+global ctByte uint 256
+global ctTok uint *
+global ctNext uint *
+global ctPrev uint *
+global ctHeap ulong *
+global ctHeapN ulong 1
+
+fn ctHex s view uchar * p ulong to uint
+v = ulong 0
+for i ulong 6
+c = ulong get s add p i
+if ge c 97
+c = sub c 39
+end
+v = add mul v 16 sub c 48
+end
+ret uint v
+end
+
+fn ctInit to void
+for i ulong div len ucLet 6 bound 4096
+put ctLet i ctHex ucLet mul i 6
+end
+for i ulong div len ucNum 6 bound 1024
+put ctNum i ctHex ucNum mul i 6
+end
+last = sub get cvN 0 1
+ps = add ulong get cvOff last ulong get cvLen last
+for b ulong 256
+put cvRaw ps uchar b
+id = cgFind ps 1
+if lt id 0
+id = 0xffffffff
+end
+put ctByte b uint id
+end
+end
+
+note Read the character at p: its number goes to ctCp, its length to ctSize. A stray byte counts as one symbol.
+fn ctChar p ulong e ulong to void
+c = ulong get ctIn p
+n = ulong 1
+v = c
+if ge c 0xf0
+n = 4
+v = and c 7
+else
+if ge c 0xe0
+n = 3
+v = and c 15
+else
+if ge c 0xc0
+n = 2
+v = and c 31
+else
+if ge c 0x80
+v = 0xfffd
+end
+end
+end
+end
+if gt add p n e
+n = 1
+v = 0xfffd
+end
+for i ulong sub n 1 bound 3
+d = ulong get ctIn add add p i 1
+if ne and d 0xc0 0x80
+put ctCp 0 0xfffd
+put ctSize 0 1
+ret
+end
+v = or shl v 6 and d 63
+end
+put ctCp 0 v
+put ctSize 0 n
+end
+
+fn ctIsLet c ulong to bool
+lo = ulong 0
+hi = div len ucLet 12
+while lt lo hi bound 40
+m = div add lo hi 2
+if gt ulong get ctLet mul m 2 c
+hi = m
+else
+if lt ulong get ctLet add mul m 2 1 c
+lo = add m 1
+else
+ret true
+end
+end
+end
+ret false
+end
+
+fn ctIsNum c ulong to bool
+lo = ulong 0
+hi = div len ucNum 12
+while lt lo hi bound 40
+m = div add lo hi 2
+if gt ulong get ctNum mul m 2 c
+hi = m
+else
+if lt ulong get ctNum add mul m 2 1 c
+lo = add m 1
+else
+ret true
+end
+end
+end
+ret false
+end
+
+fn ctIsSpace c ulong to bool
+if or and ge c 9 le c 13 or eq c 32 or eq c 133 eq c 160
+ret true
+end
+if lt c 5760
+ret false
+end
+ret or or eq c 5760 and ge c 8192 le c 8202 or or eq c 8232 eq c 8233 or eq c 8239 or eq c 8287 eq c 12288
+end
+
+note 0 symbol, 1 letter, 2 number, 3 space
+fn ctClass c ulong to ulong
+if ctIsSpace c
+ret 3
+end
+if ctIsLet c
+ret 1
+end
+if ctIsNum c
+ret 2
+end
+ret 0
+end
+
+fn ctPush id ulong to void
+n = get ctN 0
+if ge n len ctIds
+rn = enlarge ctIds add mul n 2 1024
+cgNeed rn
+end
+put ctIds n uint id
+put ctN 0 add n 1
+end
+
+fn ctHeapAdd k ulong to void
+n = get ctHeapN 0
+if ge n len ctHeap
+rn = enlarge ctHeap add mul n 2 1024
+cgNeed rn
+end
+i = n
+while gt i 0 bound 64
+u = div sub i 1 2
+if le get ctHeap u k
+break
+end
+put ctHeap i get ctHeap u
+i = u
+end
+put ctHeap i k
+put ctHeapN 0 add n 1
+end
+
+fn ctHeapTake to ulong
+n = sub get ctHeapN 0 1
+top = get ctHeap 0
+k = get ctHeap n
+put ctHeapN 0 n
+i = ulong 0
+while lt add mul i 2 1 n bound 64
+c = add mul i 2 1
+if and lt add c 1 n lt get ctHeap add c 1 get ctHeap c
+c = add c 1
+end
+if le k get ctHeap c
+break
+end
+put ctHeap i get ctHeap c
+i = c
+end
+put ctHeap i k
+ret top
+end
+
+note Put the pair that starts at i on the heap, if the two may merge. n marks the end of the list.
+fn ctTry i ulong n ulong to void
+j = ulong get ctNext i
+if ge j n
+ret
+end
+s = cgPairSlot cgPairKey ulong get ctTok i ulong get ctTok j
+if ne get cvPairK s 0
+ctHeapAdd or shl ulong get cvPairR s 32 i
+end
+end
+
+note One word: bytes p to e of ctIn
+fn ctWord p ulong e ulong to void
+n = sub e p
+if eq n 0
+ret
+end
+if gt n len ctTok
+rn = enlarge ctTok n
+cgNeed rn
+rn = enlarge ctNext n
+cgNeed rn
+rn = enlarge ctPrev n
+cgNeed rn
+end
+note A byte the vocabulary lacks is left out, as the original tokenizer does.
+n = ulong 0
+for j ulong sub e p bound 1000000000
+id = get ctByte ulong get ctIn add p j
+if ne id 0xffffffff
+put ctTok n id
+put ctNext n uint add n 1
+put ctPrev n uint n
+if gt n 0
+put ctPrev n uint sub n 1
+end
+n = add n 1
+end
+end
+put ctHeapN 0 0
+for i ulong n bound 1000000000
+ctTry i n
+end
+while gt get ctHeapN 0 0 bound 1000000000
+k = ctHeapTake
+i = and k 0xffffffff
+j = ulong get ctNext i
+note Skip an entry whose pair has changed since it was added. A removed place points to itself.
+if or ge j n eq j i
+continue
+end
+s = cgPairSlot cgPairKey ulong get ctTok i ulong get ctTok j
+if or eq get cvPairK s 0 ne ulong get cvPairR s shr k 32
+continue
+end
+put ctTok i get cvPairT s
+q = ulong get ctNext j
+put ctNext i uint q
+put ctNext j uint j
+if lt q n
+put ctPrev q uint i
+end
+ctTry i n
+if gt i 0
+ctTry ulong get ctPrev i n
+end
+end
+i = ulong 0
+while lt i n bound 1000000000
+ctPush ulong get ctTok i
+i = ulong get ctNext i
+end
+end
+
+fn ctShort p ulong e ulong to ulong
+note Length of 's 't 're 've 'm 'll 'd at p, or 0
+if ge add p 1 e
+ret 0
+end
+a = get ctIn add p 1
+if or or eq a 115 eq a 116 or eq a 109 eq a 100
+ret 2
+end
+if ge add p 2 e
+ret 0
+end
+b = get ctIn add p 2
+if or and eq a 114 eq b 101 or and eq a 118 eq b 101 and eq a 108 eq b 108
+ret 3
+end
+ret 0
+end
+
+note Add the tokens of plain text, bytes p to e of ctIn. Special-token names in it stay ordinary text.
+fn ctEncode a ulong e ulong to void
+p = a
+while lt p e bound 1000000000
+if eq get ctIn p 39
+k = ctShort p e
+if gt k 0
+ctWord p add p k
+p = add p k
+continue
+end
+end
+ctChar p e
+c = get ctCp 0
+k = ctClass c
+q = add p get ctSize 0
+if eq k 2
+note Every digit stands alone
+ctWord p q
+p = q
+continue
+end
+if eq k 3
+note A plain space joins the word after it, unless that is a number or more space.
+if and eq c 32 lt q e
+ctChar q e
+k = ctClass get ctCp 0
+if lt k 2
+c = 0
+end
+end
+if ne c 0
+m = p
+k = ulong 3
+while lt q e bound 1000000000
+ctChar q e
+k = ctClass get ctCp 0
+if ne k 3
+break
+end
+m = q
+q = add q get ctSize 0
+end
+note A run of spaces leaves its last one for the next word, except before a number or the end.
+if and lt q e and ne k 2 gt m p
+q = m
+end
+ctWord p q
+p = q
+continue
+end
+end
+while lt q e bound 1000000000
+ctChar q e
+if ne ctClass get ctCp 0 k
+break
+end
+q = add q get ctSize 0
+end
+ctWord p q
+p = q
+end
+end
+
+fn ctIn1 c uchar to void
+n = get ctInN 0
+if ge n len ctIn
+rn = enlarge ctIn add mul n 2 4096
+cgNeed rn
+end
+put ctIn n c
+put ctInN 0 add n 1
+end
+
+note Tokens of a fixed text
+fn ctText s view uchar * to void
+put ctInN 0 0
+for i ulong len s bound 65536
+ctIn1 get s i
+end
+ctEncode 0 get ctInN 0
+end

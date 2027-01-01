@@ -5,7 +5,7 @@ note Animated README banner: 16 frames, 1920x680, raw RGB24 on stdout.
 
 text t_omega "x86"
 text t_blood ".blood"
-text t_tag "A transformer written in Blood, compiled by "
+text t_tag "A language model on your CPU, compiled by "
 text t_omg "Omega."
 text t_pure "one static binary"
 text t_plat "X86-64 LINUX"

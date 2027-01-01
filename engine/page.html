@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT. Copyright (c) 2026 Drake Stapleton -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>blood chat</title>
+<style>
+:root{color-scheme:light dark;--b:#f7f6f4;--f:#1b1b1d;--m:#6b6a70;--c:#fff;--l:#dddbd6;--r:#c4161c}
+@media(prefers-color-scheme:dark){:root{--b:#121214;--f:#ececee;--m:#9a99a1;--c:#1c1c20;--l:#34343a;--r:#ff4b4f}}
+*{box-sizing:border-box}body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--b);color:var(--f);font:16px/1.55 system-ui,sans-serif}
+header,form,main{width:100%;max-width:760px;margin:0 auto;padding:16px}header{display:flex;gap:12px;align-items:baseline}
+h1{font-size:18px;margin:0}h1 b{color:var(--r)}#s{color:var(--m);font-size:13px;margin-left:auto}
+main{flex:1;overflow:auto}.t{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 14px;border-radius:12px;margin:0 0 12px;max-width:85%;width:fit-content}
+.u{background:var(--r);color:#fff;margin-left:auto}@media(prefers-color-scheme:dark){.u{background:#a81a1f}}.a{background:var(--c);border:1px solid var(--l)}
+form{display:flex;gap:8px}textarea{flex:1;resize:none;font:inherit;color:inherit;background:var(--c);border:1px solid var(--l);border-radius:12px;padding:10px 14px}
+button{font:inherit;font-weight:600;border:0;border-radius:12px;padding:0 20px;background:var(--r);color:#fff}@media(prefers-color-scheme:dark){button{background:#a81a1f}}
+:focus-visible{outline:2px solid var(--r);outline-offset:2px}
+</style></head><body>
+<header><h1><span id="n">model</span> <b>.blood</b></h1><span id="s" role="status">Ready</span></header>
+<main id="m" aria-live="polite"></main>
+<form id="f"><textarea id="q" rows="2" aria-label="Message" placeholder="Ask something" autofocus></textarea><button id="b">Send</button></form>
+<!-- For programs: POST /v1/chat/completions with {"messages":[{"role":"user","content":"Hello"}]} -->
+<script>
+const $=i=>document.getElementById(i),log=[];let stop;
+fetch('/health').then(r=>r.json()).then(h=>$('n').textContent=h.model);
+const add=(c,t)=>{const d=document.createElement('div');d.className='t '+c;d.textContent=t;$('m').append(d);$('m').scrollTop=1e9;return d};
+$('q').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('f').requestSubmit()}};
+$('f').onsubmit=async e=>{e.preventDefault();if(stop){stop.abort();return}
+const q=$('q').value.trim();if(!q)return;$('q').value='';add('u',q);log.push({role:'user',content:q});
+const d=add('a','');let t='',n=0,t0=0;stop=new AbortController();$('b').textContent='Stop';$('s').textContent='Reading';
+try{const r=await fetch('/v1/chat/completions',{method:'POST',signal:stop.signal,body:JSON.stringify({messages:log,stream:true,max_tokens:512})});
+if(!r.ok)throw Error((await r.json()).error.message);
+const rd=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf='';
+for(;;){const{value,done}=await rd.read();if(done)break;buf+=value;const p=buf.split('\n\n');buf=p.pop();
+for(const x of p){if(x==='data: [DONE]')continue;const c=JSON.parse(x.slice(6)).choices[0].delta.content;if(!c)continue;
+t+=c;d.textContent=t;t0=t0||performance.now();n++;const s=(performance.now()-t0)/1e3;if(s>.2)$('s').textContent=(n/s).toFixed(0)+' words or pieces per second';$('m').scrollTop=1e9}}
+}catch(x){if(x.name!=='AbortError'){d.textContent=t+(t?'\n\n':'')+x.message;$('s').textContent='Stopped'}}
+log.push({role:'assistant',content:t});stop=null;$('b').textContent='Send';$('q').focus()};
+</script></body></html>

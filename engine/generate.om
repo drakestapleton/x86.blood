@@ -1,0 +1,306 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Chat prompts, picking the next token, and turning tokens back into text.
+
+global gnTemp f32 1
+global gnTop f32 1
+global gnSeed ulong 1
+global gnMax ulong 1
+global gnStart ulong 1
+global gnEnd ulong 1
+global gnIdx uint *
+global gnText uchar *
+global gnTextN ulong 1
+global gnSent ulong 1
+global gnStop uchar 1024
+global gnStopAt ulong 5
+global gnStops ulong 1
+global gnMade ulong 1
+global gnReused ulong 1
+global gnPreNs ulong 1
+global gnDecNs ulong 1
+global gnWhy ulong 1
+
+text gnTStart "<|im_start|>"
+text gnTEnd "<|im_end|>"
+text gnTDef "system\nYou are a helpful AI assistant named SmolLM, trained by Hugging Face"
+text gnTNl "\n"
+text gnTAsk "assistant\n"
+text gnTUser "user\n"
+text gnEChat "the vocabulary has no chat markers"
+
+fn gnFind s view uchar * to ulong
+for id ulong get cvN 0 bound 4000000
+if and ne get cvType id 1 eq ulong get cvLen id len s
+a = ulong get cvOff id
+same = true
+for i ulong len s bound 64
+if ne get cvRaw add a i get s i
+same = false
+break
+end
+end
+if same
+ret id
+end
+end
+end
+ceFail gnEChat
+ret 0
+end
+
+fn gnInit to void
+put gnStart 0 gnFind gnTStart
+put gnEnd 0 gnFind gnTEnd
+put gnTemp 0 0.0f32
+put gnTop 0 1.0f32
+put gnSeed 0 1
+put gnMax 0 256
+rn = enlarge gnIdx get cmVocab 0
+cgNeed rn
+end
+
+note A chat starts here. The model's own default system message is added when there is none.
+fn gnBegin given bool to void
+put ctN 0 0
+if not given
+ctPush get gnStart 0
+ctText gnTDef
+ctPush get gnEnd 0
+ctText gnTNl
+end
+end
+
+note Add one message: ctIn holds its role, a new line and its words.
+fn gnMessage to void
+ctPush get gnStart 0
+ctEncode 0 get ctInN 0
+ctPush get gnEnd 0
+ctText gnTNl
+end
+
+fn gnAsk to void
+ctPush get gnStart 0
+ctText gnTAsk
+end
+
+fn gnRand to f64
+s = add get gnSeed 0 0x9e3779b97f4a7c15
+put gnSeed 0 s
+z = mul xor s shr s 30 0xbf58476d1ce4e5b9
+z = mul xor z shr z 27 0x94d049bb133111eb
+z = xor z shr z 31
+ret mul f64 shr z 11 0.00000000000000011102230246251565f64
+end
+
+note Keep gnIdx[0 .. n) a heap with the largest score on top
+fn gnSift ps ulong n ulong to void
+i = ps
+k = get gnIdx i
+v = get vOut ulong k
+while lt add mul i 2 1 n bound 64
+c = add mul i 2 1
+if lt add c 1 n
+if gt get vOut ulong get gnIdx add c 1 get vOut ulong get gnIdx c
+c = add c 1
+end
+end
+if ge v get vOut ulong get gnIdx c
+break
+end
+put gnIdx i get gnIdx c
+i = c
+end
+put gnIdx i k
+end
+
+note The next token from the scores in vOut: the best one at temperature 0, otherwise a weighted draw
+fn gnPick to ulong
+n = get cmVocab 0
+best = ulong 0
+m = get vOut 0
+for i ulong n bound 16777216
+if gt get vOut i m
+m = get vOut i
+best = i
+end
+end
+t = get gnTemp 0
+if le t 0.0f32
+ret best
+end
+sum = 0.0f64
+for i ulong n bound 16777216
+p = ceExp f64 fmax div sub get vOut i m t -80.0f32
+put vOut i f32 p
+sum = add sum p
+end
+if ge get gnTop 0 1.0f32
+r = mul gnRand sum
+for i ulong n bound 16777216
+r = sub r f64 get vOut i
+if lt r 0.0f64
+ret i
+end
+end
+ret best
+end
+note Keep the likeliest tokens until together they pass top_p of the whole, then draw among them.
+for i ulong n bound 16777216
+put gnIdx i uint i
+end
+i = div n 2
+while gt i 0 bound 16777216
+i = sub i 1
+gnSift i n
+end
+goal = mul sum f64 get gnTop 0
+acc = 0.0f64
+k = n
+while and gt k 1 lt acc goal bound 16777216
+x = get gnIdx 0
+acc = add acc f64 get vOut ulong x
+k = sub k 1
+put gnIdx 0 get gnIdx k
+put gnIdx k x
+gnSift 0 k
+end
+r = mul gnRand acc
+i = n
+while gt i k bound 16777216
+i = sub i 1
+r = sub r f64 get vOut ulong get gnIdx i
+if lt r 0.0f64
+ret ulong get gnIdx i
+end
+end
+ret best
+end
+
+fn gnAdd id ulong to void
+if ne get cvType id 1
+ret
+end
+a = ulong get cvOff id
+n = ulong get cvLen id
+t = get gnTextN 0
+if gt add t n len gnText
+rn = enlarge gnText add mul len gnText 2 add n 65536
+cgNeed rn
+end
+for i ulong n bound 65536
+put gnText add t i get cvRaw add a i
+end
+put gnTextN 0 add t n
+end
+
+note Where the text from gnSent is safe to show: whole characters, and nothing that may begin a stop word.
+note When a stop word is complete, gnWhy becomes 1 and the text is cut in front of it.
+fn gnSafe to ulong
+e = get gnTextN 0
+s = get gnSent 0
+keep = e
+for p ulong sub e s bound 1000000000
+a = add s p
+for j ulong get gnStops 0 bound 4
+b = get gnStopAt j
+m = sub get gnStopAt add j 1 b
+i = ulong 0
+while and lt i m lt add a i e bound 1024
+if ne get gnText add a i get gnStop add b i
+break
+end
+i = add i 1
+end
+if eq i m
+put gnWhy 0 1
+put gnTextN 0 a
+ret a
+end
+if and eq add a i e lt a keep
+keep = a
+end
+end
+end
+note Hold back a character whose last bytes have not arrived
+for b ulong 3
+if gt sub keep s b
+c = get gnText sub sub keep b 1
+if ge c 0xc0
+n = ulong 2
+if ge c 0xe0
+n = 3
+end
+if ge c 0xf0
+n = 4
+end
+if gt n add b 1
+keep = sub sub keep b 1
+end
+break
+end
+if lt c 0x80
+break
+end
+end
+end
+ret keep
+end
+
+note Read the prompt in ctIds, skipping what the cache already holds. False when it does not fit.
+fn gnPrompt to bool
+n = get ctN 0
+if or eq n 0 ge n get mdCtx 0
+ret false
+end
+same = ulong 0
+lim = get mdPastN 0
+if gt lim sub n 1
+lim = sub n 1
+end
+while lt same lim bound 16777216
+if ne get mdPast same get ctIds same
+break
+end
+same = add same 1
+end
+put gnReused 0 same
+t0 = monons
+i = same
+while lt i n bound 16777216
+mdStep ulong get ctIds i i eq add i 1 n
+i = add i 1
+end
+put gnPreNs 0 ulong sub monons t0
+put gnDecNs 0 0
+put gnMade 0 0
+put gnTextN 0 0
+put gnSent 0 0
+put gnWhy 0 0
+ret true
+end
+
+note Add one token to gnText. False when the answer is over; gnWhy is 1 for a natural end, 2 for the length limit.
+fn gnNext to bool
+made = get gnMade 0
+pos = get mdPastN 0
+if or ge made get gnMax 0 ge pos get mdCtx 0
+put gnWhy 0 2
+ret false
+end
+t0 = monons
+if gt made 0
+note The token chosen last time has not been read yet
+mdStep ulong get ctIds 0 pos true
+end
+id = gnPick
+put gnDecNs 0 add get gnDecNs 0 ulong sub monons t0
+if or eq id get cmEos 0 eq id get gnEnd 0
+put gnWhy 0 1
+ret false
+end
+put ctIds 0 uint id
+put gnMade 0 add made 1
+gnAdd id
+ret true
+end

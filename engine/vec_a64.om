@@ -1,0 +1,156 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Vector kernels for Arm64 NEON, four lanes at a time.
+note vec_x86.om does the same arithmetic in the same order, so both chips give the same bits.
+
+global vxF f32 *
+global vxQ uchar *
+global vxS f32 *
+global vxN uint *
+global vwF f32 *
+global vwQ uchar *
+global vwS f32 *
+global vwN uint *
+global vBuf f32 *
+global vOut f32 *
+global vLane f32 16
+
+note vOut[u + r] = scale times the sum of vwF[a + r * n + i] * vxF[b + i], for each row r. n is a multiple of 16.
+fn vMatF a0 ulong rows ulong b ulong n ulong scale f32 u ulong to void
+r = ulong 0
+a = a0
+while lt r rows bound 1000000000
+s0 = vsplat v4f32 0.0f32
+s1 = vsplat v4f32 0.0f32
+s2 = vsplat v4f32 0.0f32
+s3 = vsplat v4f32 0.0f32
+p = a
+q = b
+e = add a n
+while lt p e bound 1000000000
+x = vload v4f32 vwF p
+y = vload v4f32 vxF q
+s0 = vfma x y s0
+x = vload v4f32 vwF add p 4
+y = vload v4f32 vxF add q 4
+s1 = vfma x y s1
+x = vload v4f32 vwF add p 8
+y = vload v4f32 vxF add q 8
+s2 = vfma x y s2
+x = vload v4f32 vwF add p 12
+y = vload v4f32 vxF add q 12
+s3 = vfma x y s3
+p = add p 16
+q = add q 16
+end
+vstore vLane 0 vadd s0 s2
+vstore vLane 4 vadd s1 s3
+put vOut add u r mul scale add add add get vLane 0 get vLane 4 add get vLane 1 get vLane 5 add add get vLane 2 get vLane 6 add get vLane 3 get vLane 7
+a = add a n
+r = add r 1
+end
+end
+
+note vOut[r] = row r of an 8-bit matrix times the 8-bit input in vxQ. A row is nb blocks of 32; the first is block w0.
+note Bytes are stored with 128 added. vwN and vxN hold what to take off a block sum so that it runs from 0 to 2^20,
+note which f32 holds exactly, with 2^19 in the place of zero.
+fn vMatQ w0 ulong rows ulong nb ulong to void
+n4 = and nb 0xfffffffffffffffc
+r = ulong 0
+w = w0
+while lt r rows bound 1000000000
+t = vsplat v4f32 0.0f32
+i = ulong 0
+p = shl w 5
+q = ulong 0
+while lt i n4 bound 1000000000
+a = vdot8 vsplat v4u32 uint 0 vload v16u8 vwQ p vload v16u8 vxQ q
+a = vdot8 a vload v16u8 vwQ add p 16 vload v16u8 vxQ add q 16
+b = vdot8 vsplat v4u32 uint 0 vload v16u8 vwQ add p 32 vload v16u8 vxQ add q 32
+b = vdot8 b vload v16u8 vwQ add p 48 vload v16u8 vxQ add q 48
+a = vaddp a b
+b = vdot8 vsplat v4u32 uint 0 vload v16u8 vwQ add p 64 vload v16u8 vxQ add q 64
+b = vdot8 b vload v16u8 vwQ add p 80 vload v16u8 vxQ add q 80
+c = vdot8 vsplat v4u32 uint 0 vload v16u8 vwQ add p 96 vload v16u8 vxQ add q 96
+c = vdot8 c vload v16u8 vwQ add p 112 vload v16u8 vxQ add q 112
+b = vaddp b c
+a = vaddp a b
+d = vload v4u32 vwN add w i
+a = vsub a d
+d = vload v4u32 vxN i
+a = vsub a d
+f = vcvt v4f32 a
+g = vsplat v4f32 524288.0f32
+f = vsub f g
+g = vload v4f32 vwS add w i
+f = vmul f g
+g = vload v4f32 vxS i
+f = vmul f g
+t = vadd t f
+i = add i 4
+p = add p 128
+q = add q 128
+end
+vstore vLane 0 t
+s = add add get vLane 0 get vLane 2 add get vLane 1 get vLane 3
+while lt i nb bound 4
+a = vdot8 vsplat v4u32 uint 0 vload v16u8 vwQ p vload v16u8 vxQ q
+a = vdot8 a vload v16u8 vwQ add p 16 vload v16u8 vxQ add q 16
+e = long and sub sub vaddv a ulong get vwN add w i ulong get vxN i 0xffffffff
+s = add s mul mul f32 sub e 524288 get vwS add w i get vxS i
+i = add i 1
+p = add p 32
+q = add q 32
+end
+put vOut r s
+w = add w nb
+r = add r 1
+end
+end
+
+note vBuf[a + i] becomes e to that power, for i below n. n is a multiple of 8.
+fn vExp a ulong n ulong to void
+i = ulong 0
+while lt i n bound 1000000000
+x = vmin vmax vload v4f32 vBuf add a i vsplat v4f32 -87.0f32 vsplat v4f32 88.0f32
+u = vcvt v4u32 vfma x vsplat v4f32 1.44269504f32 vsplat v4f32 127.5f32
+k = vsub vcvt v4f32 u vsplat v4f32 127.0f32
+r = vfma k vsplat v4f32 -0.693359375f32 x
+r = vfma k vsplat v4f32 0.000212194440f32 r
+y = vfma vsplat v4f32 0.00138888889f32 r vsplat v4f32 0.00833333333f32
+y = vfma y r vsplat v4f32 0.0416666667f32
+y = vfma y r vsplat v4f32 0.166666667f32
+y = vfma y r vsplat v4f32 0.5f32
+y = vfma y r vsplat v4f32 1.0f32
+y = vfma y r vsplat v4f32 1.0f32
+vstore vBuf add a i vmul y vbitcast v4f32 vmul u vsplat v4u32 uint 8388608
+i = add i 4
+end
+end
+
+note vBuf[a + i] = the sum over p of vBuf[p] * vwF[b + p * n + i]. n is a multiple of 16; 16 values at a time.
+fn vBlend a ulong b ulong n ulong count ulong to void
+i = ulong 0
+while lt i n bound 1000000000
+s0 = vsplat v4f32 0.0f32
+s1 = vsplat v4f32 0.0f32
+s2 = vsplat v4f32 0.0f32
+s3 = vsplat v4f32 0.0f32
+p = ulong 0
+q = add b i
+while lt p count bound 1000000000
+k = vsplat v4f32 get vBuf p
+s0 = vfma vload v4f32 vwF q k s0
+s1 = vfma vload v4f32 vwF add q 4 k s1
+s2 = vfma vload v4f32 vwF add q 8 k s2
+s3 = vfma vload v4f32 vwF add q 12 k s3
+q = add q n
+p = add p 1
+end
+vstore vBuf add add a i 0 s0
+vstore vBuf add add a i 4 s1
+vstore vBuf add add a i 8 s2
+vstore vBuf add add a i 12 s3
+i = add i 16
+end
+end

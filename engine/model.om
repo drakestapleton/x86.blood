@@ -1,0 +1,271 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note The Llama-family model, one token at a time, with a key and value cache.
+
+global mdH f32 *
+global mdCs f32 *
+global mdFreq f64 *
+global mdKv ulong 1
+global mdCtx ulong 1
+global mdQ ulong 1
+global mdAtt ulong 1
+global mdPast uint *
+global mdPastN ulong 1
+global mdReady uchar 1
+
+fn mdInit ctx ulong to void
+d = get cmDim 0
+c = ctx
+if or eq c 0 gt c get cmCtx 0
+c = get cmCtx 0
+end
+put mdCtx 0 c
+w = get cmFfn 0
+if lt w d
+w = d
+end
+put mdQ 0 w
+put mdAtt 0 add c 16
+put mdKv 0 get cwUsedF 0
+kd = mul get cmKv 0 get cmHd 0
+rn = enlarge vwF add get cwUsedF 0 mul mul get cmLayers 0 c mul kd 2
+cgNeed rn
+rn = enlarge vxF add w d
+cgNeed rn
+rn = enlarge vxQ w
+cgNeed rn
+rn = enlarge vxS shr w 5
+cgNeed rn
+rn = enlarge vxN shr w 5
+cgNeed rn
+rn = enlarge vBuf add add c 16 add w 16
+cgNeed rn
+rn = enlarge mdH d
+cgNeed rn
+n = get cmVocab 0
+if lt n w
+n = w
+end
+if lt n c
+n = c
+end
+rn = enlarge vOut n
+cgNeed rn
+rn = enlarge mdPast c
+cgNeed rn
+hd = get cmHd 0
+rn = enlarge mdCs hd
+cgNeed rn
+rn = enlarge mdFreq hd
+cgNeed rn
+lb = ceLn f64 get cmBase 0
+for i ulong div hd 2 bound 65536
+put mdFreq i ceExp neg div mul lb f64 mul i 2 f64 hd
+end
+end
+
+note Make the 8-bit copy of vxF[0 .. n), once per input: blocks of 32, each with its own scale
+fn mdQuant n ulong to void
+if ne get mdReady 0 0
+ret
+end
+put mdReady 0 1
+for b ulong shr n 5 bound 1000000
+a = shl b 5
+m = 0.0f32
+for i ulong 32
+m = fmax m fabs get vxF add a i
+end
+t = ulong 0
+if gt m 0.0f32
+k = div 127.0f32 m
+for i ulong 32
+v = mul get vxF add a i k
+r = 0.5f32
+if lt v 0.0f32
+r = -0.5f32
+end
+q = ulong add 128 long add v r
+put vxQ add a i uchar q
+t = add t q
+end
+else
+for i ulong 32
+put vxQ add a i 128
+end
+t = 4096
+end
+put vxS b div m 127.0f32
+note 2^20 less, and it may wrap: the difference in the fast loop comes out right.
+put vxN b uint and sub shl t 7 1048576 0xffffffff
+end
+end
+
+note vOut becomes the matrix in slot s times vxF
+fn mdMat s ulong to void
+c = get cwCols s
+r = get cwRows s
+o = get cwOff s
+if eq get cwKind s 1
+vMatF o r 0 c 1.0f32 0
+else
+mdQuant c
+nb = shr c 5
+vMatQ o r nb
+end
+end
+
+note vxF becomes the normalized hidden state
+fn mdNorm s ulong to void
+d = get cmDim 0
+o = get cwOff s
+t = 0.0f32
+for i ulong d bound 65536
+v = get mdH i
+t = fma v v t
+end
+k = div 1.0f32 fsqrt add div t f32 d get cmEps 0
+for i ulong d bound 65536
+put vxF i mul mul get mdH i k get vwF add o i
+end
+put mdReady 0 0
+end
+
+fn mdAngles pos ulong to void
+for i ulong div get cmHd 0 2 bound 65536
+ceCosSin mul f64 pos get mdFreq i
+put mdCs mul i 2 f32 get ceSc 0
+put mdCs add mul i 2 1 f32 get ceSc 1
+end
+end
+
+note Rotate the n values in vOut by position, pair by pair within each head
+fn mdTurn n ulong to void
+m = sub get cmHd 0 1
+i = ulong 0
+while lt i n bound 65536
+c = get mdCs and i m
+s = get mdCs add and i m 1
+a = get vOut i
+b = get vOut add i 1
+put vOut i sub mul a c mul b s
+put vOut add i 1 add mul a s mul b c
+i = add i 2
+end
+end
+
+fn mdLayer l ulong pos ulong to void
+b = mul l CG_SLOTS
+d = get cmDim 0
+hd = get cmHd 0
+kvh = get cmKv 0
+ctx = get mdCtx 0
+qb = get mdQ 0
+ab = get mdAtt 0
+kd = mul kvh hd
+note Cache order: layer, then keys or values, then head, then position
+kb = add get mdKv 0 mul mul mul l 2 kd ctx
+vb = add kb mul kd ctx
+mdNorm b
+mdMat add b 1
+mdTurn d
+for i ulong d bound 65536
+put vxF add qb i get vOut i
+end
+mdMat add b 2
+mdTurn kd
+for h ulong kvh bound 65536
+a = add kb mul add mul h ctx pos hd
+for i ulong hd bound 65536
+put vwF add a i get vOut add mul h hd i
+end
+end
+mdMat add b 3
+for h ulong kvh bound 65536
+a = add vb mul add mul h ctx pos hd
+for i ulong hd bound 65536
+put vwF add a i get vOut add mul h hd i
+end
+end
+sc = div 1.0f32 fsqrt f32 hd
+n = add pos 1
+n8 = mul div add n 7 8 8
+share = div get cmHeads 0 kvh
+for h ulong get cmHeads 0 bound 65536
+g = mul mul div h share ctx hd
+q = add qb mul h hd
+m = -1.0e30f32
+vMatF add kb g n q hd sc 0
+for p ulong n bound 16777216
+m = fmax m get vOut p
+end
+for p ulong n bound 16777216
+put vBuf p sub get vOut p m
+end
+vExp 0 n8
+t = 0.0f32
+for p ulong n bound 16777216
+t = add t get vBuf p
+end
+t = div 1.0f32 t
+for p ulong n bound 16777216
+put vBuf p mul get vBuf p t
+end
+vBlend add ab mul h hd add vb g hd n
+end
+for i ulong d bound 65536
+put vxF i get vBuf add ab i
+end
+put mdReady 0 0
+mdMat add b 4
+for i ulong d bound 65536
+put mdH i add get mdH i get vOut i
+end
+mdNorm add b 5
+f = get cmFfn 0
+mdMat add b 6
+note The gate's x / (1 + e^-x), kept behind the attention space in vBuf
+for i ulong f bound 1048576
+put vBuf add ab i neg get vOut i
+end
+vExp ab f
+for i ulong f bound 1048576
+put vBuf add ab i div get vOut i add 1.0f32 get vBuf add ab i
+end
+mdMat add b 7
+for i ulong f bound 1048576
+put vxF i mul get vOut i get vBuf add ab i
+end
+put mdReady 0 0
+mdMat add b 8
+for i ulong d bound 65536
+put mdH i add get mdH i get vOut i
+end
+end
+
+note Run one token. With want set, vOut holds the score of every possible next token.
+fn mdStep id ulong pos ulong want bool to void
+d = get cmDim 0
+top = mul CG_MAXLAY CG_SLOTS
+o = get cwOff top
+if eq get cwKind top 1
+for i ulong d bound 65536
+put mdH i get vwF add add o mul id d i
+end
+else
+for i ulong d bound 65536
+k = add add o mul id shr d 5 shr i 5
+put mdH i mul get vwS k f32 sub long get vwQ add shl k 5 and i 31 128
+end
+end
+mdAngles pos
+for l ulong get cmLayers 0 bound 256
+mdLayer l pos
+end
+put mdPast pos uint id
+put mdPastN 0 add pos 1
+if want
+mdNorm add top 1
+mdMat add top 2
+end
+end

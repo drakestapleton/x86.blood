@@ -9,12 +9,12 @@ text l1 "compiler"
 text v1 "Omega 2.1.7"
 text l2 "CPU"
 text v2 "x86-64"
-text l3 "language"
-text v3 "Blood"
+text l3 "API"
+text v3 "OpenAI-style"
 text l4 "checks"
 text v4 "match NumPy"
 text l5 "binary"
-text v5 "51 KB"
+text v5 "124 KB"
 
 global widths ulong 6
 

@@ -1,0 +1,397 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note The command line.
+
+global maArg uchar 65536
+global maPath uchar 4096
+global maPathN ulong 1
+global maText uchar 65536
+global maTextN ulong 1
+
+text maHelp "Usage: blood --model FILE.gguf [--prompt TEXT | --chat | --serve PORT]\n\n  --prompt TEXT     answer one question and stop\n  --chat            talk in the terminal, one line at a time\n  --serve PORT      OpenAI-style server and chat page\n  --host ADDRESS    address to listen on, 127.0.0.1 unless given\n  --max-tokens N    longest answer, 256 unless given\n  --temperature T   0 always picks the likeliest word (the default)\n  --top-p P         draw only from the likeliest words that add up to P\n  --seed N          repeat a random answer\n  --context N       most tokens to remember, the model's own limit unless given\n  --raw             continue the prompt as plain text, with no chat form\n  --tokens          print the prompt's token numbers and stop\n  --scores          write the next token's scores as raw 32-bit floats and stop\n  --stats           print speed on the error stream\n"
+text maModel "--model"
+text maPrompt "--prompt"
+text maChat "--chat"
+text maServe "--serve"
+text maHost "--host"
+text maMax "--max-tokens"
+text maTemp "--temperature"
+text maTop "--top-p"
+text maSeed "--seed"
+text maCtx "--context"
+text maRaw "--raw"
+text maTok "--tokens"
+text maScore "--scores"
+text maStat "--stats"
+text maLocal "127.0.0.1"
+text maEArg "unknown or incomplete option; run without options for help"
+text maENum "that option needs a number in its range"
+text maELong "the prompt is empty or does not fit in the context"
+text maEModel "give a model file with --model"
+text maSp " "
+text maAsk "> "
+text maS1 "prompt: "
+text maS2 " tokens in "
+text maS3 " ms; answer: "
+text maS4 " ms\n"
+
+fn maIs n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n bound 64
+if ne get maArg i get s i
+ret false
+end
+end
+ret true
+end
+
+fn maGet i ulong to ulong
+n = argread i maArg 0 65536
+if lt n 0
+ceFail maEArg
+end
+ret ulong n
+end
+
+note The option's value as a number; hqBuf lends its JSON number reader.
+fn maNum i ulong to f64
+n = maGet i
+rn = enlarge hqBuf 4096
+cgNeed rn
+if or eq n 0 gt n 64
+ceFail maENum
+end
+for j ulong n bound 64
+put hqBuf j get maArg j
+end
+put hqN 0 n
+put hqBad 0 0
+e = jNum 0
+if or ne get hqBad 0 0 ne e n
+ceFail maENum
+end
+v = jReal 0
+if lt v 0.0f64
+ceFail maENum
+end
+ret v
+end
+
+fn maAnswer to void
+if not gnPrompt
+ceFail maELong
+end
+np = get ctN 0
+going = true
+while going bound 100000000
+going = gnNext
+s = get gnSent 0
+t = get gnTextN 0
+if going
+t = gnSafe
+end
+if gt t s
+w = write 1 gnText s sub t s
+put gnSent 0 t
+end
+end
+ceStr 1 ceNl
+if ne get maText 65535 0
+ceStr 2 maS1
+ceU64 2 sub np get gnReused 0
+ceStr 2 maS2
+ceU64 2 div get gnPreNs 0 1000000
+ceStr 2 maS3
+ceU64 2 get gnMade 0
+ceStr 2 maS2
+ceU64 2 div get gnDecNs 0 1000000
+ceStr 2 maS4
+end
+end
+
+note Every turn stays in ctKeep, so the whole talk is the next prompt. The cache makes the old part free.
+global maKeep uint *
+global maKeepN ulong 1
+
+fn maTalk to void
+gnBegin false
+fin = false
+put maKeepN 0 0
+while not fin bound 1000000000
+k = get maKeepN 0
+if gt k 0
+put ctN 0 0
+for i ulong k bound 100000000
+ctPush ulong get maKeep i
+end
+end
+ceStr 2 maAsk
+put ctInN 0 0
+for i ulong len gnTUser bound 16
+ctIn1 get gnTUser i
+end
+any = false
+while true bound 1000000000
+r = read 0 maArg 0 1
+if le r 0
+fin = true
+break
+end
+if eq get maArg 0 10
+break
+end
+any = true
+ctIn1 get maArg 0
+end
+if not any
+continue
+end
+gnMessage
+gnAsk
+n = get ctN 0
+rn = enlarge maKeep add add n get gnMax 0 16
+cgNeed rn
+for i ulong n bound 100000000
+put maKeep i get ctIds i
+end
+maAnswer
+note Add the answer's own tokens, which the cache holds, then the end mark.
+m = get gnMade 0
+for i ulong m bound 100000000
+if lt add n i get mdPastN 0
+put maKeep add n i get mdPast add n i
+else
+put maKeep add n i get ctIds 0
+end
+end
+put ctN 0 0
+ctPush get gnEnd 0
+ctText gnTNl
+for i ulong get ctN 0 bound 16
+put maKeep add add n m i get ctIds i
+end
+put maKeepN 0 add add n m get ctN 0
+end
+end
+
+fn main to int
+ac = ulong argcnt
+if lt ac 2
+ceStr 1 maHelp
+ret 0
+end
+mode = ulong 0
+raw = false
+temp = 0.0f64
+topp = 1.0f64
+seed = ulong 1
+maxt = ulong 256
+ctx = ulong 0
+port = ulong 0
+host = new uchar 16 0
+hostn = len maLocal
+for i ulong hostn bound 16
+put host i get maLocal i
+end
+stats = false
+i = ulong 1
+while lt i ac bound 1000
+n = maGet i
+i = add i 1
+if maIs n maChat
+mode = 2
+continue
+end
+if maIs n maRaw
+raw = true
+continue
+end
+if maIs n maTok
+mode = 4
+continue
+end
+if maIs n maScore
+mode = 5
+continue
+end
+if maIs n maStat
+stats = true
+continue
+end
+if ge i ac
+ceFail maEArg
+end
+if maIs n maModel
+n = maGet i
+if gt n 4095
+ceFail maEArg
+end
+for j ulong n bound 4096
+put maPath j get maArg j
+end
+put maPathN 0 n
+i = add i 1
+continue
+end
+if maIs n maPrompt
+n = maGet i
+if gt n 65534
+ceFail maELong
+end
+for j ulong n bound 65536
+put maText j get maArg j
+end
+put maTextN 0 n
+if eq mode 0
+mode = 1
+end
+i = add i 1
+continue
+end
+if maIs n maHost
+n = maGet i
+if or lt n 7 gt n 15
+ceFail maEArg
+end
+for j ulong n bound 16
+put host j get maArg j
+end
+hostn = n
+i = add i 1
+continue
+end
+if maIs n maServe
+port = ulong maNum i
+if or eq port 0 gt port 65535
+ceFail maENum
+end
+mode = 3
+i = add i 1
+continue
+end
+if maIs n maMax
+maxt = ulong maNum i
+i = add i 1
+continue
+end
+if maIs n maTemp
+temp = maNum i
+i = add i 1
+continue
+end
+if maIs n maTop
+topp = maNum i
+i = add i 1
+continue
+end
+if maIs n maSeed
+seed = ulong maNum i
+i = add i 1
+continue
+end
+if maIs n maCtx
+ctx = ulong maNum i
+i = add i 1
+continue
+end
+ceFail maEArg
+end
+if eq get maPathN 0 0
+ceFail maEModel
+end
+if or or gt temp 2.0f64 le topp 0.0f64 or gt topp 1.0f64 eq maxt 0
+ceFail maENum
+end
+p = new uchar 4096 0
+n = get maPathN 0
+base = ulong 0
+for j ulong n bound 4096
+put p j get maPath j
+if eq get maPath j 47
+base = add j 1
+end
+end
+b4 = new uchar 4 0
+note The model's name is the file's, without the folder and the ending.
+n2 = sub n base
+if gt n2 5
+if eq get maPath sub n 5 46
+n2 = sub n2 5
+end
+end
+if gt n2 255
+n2 = 255
+end
+for j ulong n2 bound 256
+c = get maPath add base j
+if or lt c 32 or eq c 34 or eq c 92 ge c 127
+c = 95
+end
+put hsName j c
+end
+put hsNameN 0 n2
+cgOpen p n eq mode 4
+ctInit
+gnInit
+if ne mode 4
+mdInit ctx
+end
+put gnTemp 0 f32 temp
+put gnTop 0 f32 topp
+put gnSeed 0 seed
+put gnMax 0 maxt
+if stats
+put maText 65535 1
+end
+if eq mode 3
+hsServe part host 0 hostn port
+ret 0
+end
+if eq mode 2
+maTalk
+ret 0
+end
+put ctN 0 0
+if not raw
+gnBegin false
+end
+put ctInN 0 0
+if not raw
+for j ulong len gnTUser bound 16
+ctIn1 get gnTUser j
+end
+end
+for j ulong get maTextN 0 bound 65536
+ctIn1 get maText j
+end
+if raw
+ctEncode 0 get ctInN 0
+else
+gnMessage
+gnAsk
+end
+if eq mode 4
+for j ulong get ctN 0 bound 100000000
+if gt j 0
+ceStr 1 maSp
+end
+ceU64 1 ulong get ctIds j
+end
+ceStr 1 ceNl
+ret 0
+end
+if eq mode 5
+if not gnPrompt
+ceFail maELong
+end
+for j ulong get cmVocab 0 bound 16777216
+put uint b4 0 bitcast uint get vOut j
+ceWrite 1 b4 0 4
+end
+ret 0
+end
+maAnswer
+ret 0
+end

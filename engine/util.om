@@ -1,0 +1,131 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Shared helpers: messages, number formatting, half-precision floats, and exp, ln, sin and cos in f64.
+
+global ceNum uchar 32
+global ceSc f64 2
+
+text cePre "blood: "
+text ceNl "\n"
+
+fn ceWrite fd int buf view uchar * off ulong n ulong to void
+p = ulong 0
+while lt p n bound 1000000000
+w = write fd buf add off p sub n p
+if le w 0
+exit 1
+end
+p = add p ulong w
+end
+end
+
+fn ceStr fd int s view uchar * to void
+ceWrite fd s 0 len s
+end
+
+note Digits of v go at the end of ceNum; the result is where they start.
+fn ceDigits v ulong to ulong
+p = ulong 32
+x = v
+while or eq p 32 gt x 0 bound 24
+p = sub p 1
+put ceNum p uchar add 48 rem x 10
+x = div x 10
+end
+ret p
+end
+
+fn ceU64 fd int v ulong to void
+p = ceDigits v
+w = write fd ceNum p sub 32 p
+end
+
+fn ceFail s view uchar * to void
+ceStr 2 cePre
+ceStr 2 s
+ceStr 2 ceNl
+exit 2
+end
+
+fn ceHalf h ulong to f32
+sg = shl uint shr h 15 31
+ex = and shr h 10 31
+mn = and h 1023
+if eq ex 0
+v = mul f32 mn 0.000000059604644775390625f32
+if ne sg 0
+ret neg v
+end
+ret v
+end
+if eq ex 31
+ret bitcast f32 uint or or ulong sg 2139095040 shl mn 13
+end
+ret bitcast f32 uint or or ulong sg shl add ex 112 23 shl mn 13
+end
+
+note exp for x in about -700 to 700
+fn ceExp x f64 to f64
+k = long mul x 1.4426950408889634f64
+r = sub x mul f64 k 0.6931471805599453f64
+t = 1.0f64
+s = 1.0f64
+for i ulong 18
+t = div mul t r f64 add i 1
+s = add s t
+end
+ret mul s bitcast f64 ulong shl ulong add k 1023 52
+end
+
+fn ceLn x f64 to f64
+y = 0.0f64
+v = x
+while gt v 2.0f64 bound 1100
+v = div v 2.0f64
+y = add y 0.6931471805599453f64
+end
+z = div sub v 1.0f64 add v 1.0f64
+z2 = mul z z
+t = z
+s = 0.0f64
+for i ulong 40
+s = add s div t f64 add mul i 2 1
+t = mul t z2
+end
+ret add y mul 2.0f64 s
+end
+
+note ceSc becomes cos x and sin x, for x of zero or more
+fn ceCosSin x f64 to void
+q = ulong add mul x 0.6366197723675814f64 0.5f64
+r = sub sub x mul f64 q 1.5707963267341256f64 mul f64 q 0.00000000006077100506506192f64
+r2 = mul r r
+c = 1.0f64
+s = r
+tc = 1.0f64
+ts = r
+for i ulong 10
+j = f64 mul add i 1 2
+tc = neg div mul tc r2 mul j sub j 1.0f64
+ts = neg div mul ts r2 mul j add j 1.0f64
+c = add c tc
+s = add s ts
+end
+m = and q 3
+if eq m 0
+put ceSc 0 c
+put ceSc 1 s
+end
+if eq m 1
+put ceSc 0 neg s
+put ceSc 1 c
+end
+if eq m 2
+put ceSc 0 neg c
+put ceSc 1 neg s
+end
+if eq m 3
+put ceSc 0 s
+put ceSc 1 neg c
+end
+end

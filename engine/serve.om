@@ -1,0 +1,1199 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note An OpenAI-style HTTP server, one request at a time, and the strict JSON reader it uses.
+
+const CH_HEAD ulong 65536
+const CH_BODY ulong 8388608
+
+global hqBuf uchar *
+global hqN ulong 1
+global hqBody ulong 1
+global hqBad ulong 1
+global hqDeep ulong 1
+global hrBuf uchar *
+global hrN ulong 1
+global hsFd int 1
+global hsIo uchar 65536
+global hsSeq ulong 1
+global hsTime ulong 1
+global hsGone uchar 1
+global hsName uchar 256
+global hsNameN ulong 1
+
+text hxOk "HTTP/1.1 200 OK"
+text hxPage "\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: "
+text hxSse "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+text hxBad "HTTP/1.1 400 Bad Request"
+text hxNone "HTTP/1.1 404 Not Found"
+text hxVerb "HTTP/1.1 405 Method Not Allowed"
+text hxBig "HTTP/1.1 413 Content Too Large"
+text hxErr "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+text hxEnd "\r\n\r\n"
+text hxLen "content-length:"
+text hxChunk "transfer-encoding:"
+text hxGetPage "GET / "
+text hxGetHealth "GET /health "
+text hxGetModels "GET /v1/models "
+text hxChat "POST /v1/chat/completions "
+text hxComp "POST /v1/completions "
+text hxP1 " /v1/chat/completions "
+text hxP2 " /v1/completions "
+text hxP3 " /v1/models "
+text hxP4 " /health "
+text hxP5 " / "
+
+text heA "{\"error\":{\"message\":\""
+text heB "\",\"type\":\"invalid_request_error\",\"code\":"
+text heC "}}\n"
+text heJson "The body is not valid JSON."
+text heMsgs "messages must be a list of objects, each with a role and a text content."
+text hePrompt "prompt must be a text that is not empty."
+text heLong "The prompt does not fit in the context."
+text heNone "There is nothing at this address. Try /v1/chat/completions, /v1/completions, /v1/models or /health."
+text heVerb "This address does not take that method."
+text heBig "The request is too large."
+text heHttp "The request is not complete HTTP with a Content-Length."
+text heArg "A setting is out of range: temperature 0 to 2, top_p above 0 and up to 1, max_tokens 1 or more, stop up to 4 texts."
+
+text hkMsgs "messages"
+text hkRole "role"
+text hkCont "content"
+text hkType "type"
+text hkText "text"
+text hkPrompt "prompt"
+text hkMax "max_tokens"
+text hkMax2 "max_completion_tokens"
+text hkTemp "temperature"
+text hkTop "top_p"
+text hkSeed "seed"
+text hkStop "stop"
+text hkStream "stream"
+text hkUse "stream_options"
+text hkUse2 "include_usage"
+text hkSys "system"
+text hkUser "user"
+text hkAst "assistant"
+
+text hoId "{\"id\":\""
+text hoChat "chatcmpl-"
+text hoCmpl "cmpl-"
+text hoObjA "\",\"object\":\"chat.completion\",\"created\":"
+text hoObjB "\",\"object\":\"chat.completion.chunk\",\"created\":"
+text hoObjC "\",\"object\":\"text_completion\",\"created\":"
+text hoModel ",\"model\":\""
+text hoMsg "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\""
+text hoDelta "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+text hoFirst "\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\""
+text hoLast "\",\"choices\":[{\"index\":0,\"delta\":{"
+text hoTxt "\",\"choices\":[{\"index\":0,\"text\":\""
+text hoEndMsg "\"},\"finish_reason\":"
+text hoEndTxt "\",\"finish_reason\":"
+text hoEndLast "},\"finish_reason\":"
+text hoNull "null}]"
+text hoStop "\"stop\"}]"
+text hoLen "\"length\"}]"
+text hoUseA ",\"usage\":{\"prompt_tokens\":"
+text hoUseB ",\"completion_tokens\":"
+text hoUseC ",\"total_tokens\":"
+text hoUseD ",\"prompt_tokens_details\":{\"cached_tokens\":"
+text hoUseE "}}"
+text hoTime ",\"timings\":{\"prompt_ms\":"
+text hoTime2 ",\"predicted_ms\":"
+text hoNoCh "\",\"choices\":[]"
+text hoClose "}\n"
+text hoData "data: "
+text hoGap "\n\n"
+text hoDone "data: [DONE]\n\n"
+text hoMods "{\"object\":\"list\",\"data\":[{\"id\":\""
+text hoMods2 "\",\"object\":\"model\",\"owned_by\":\"local\"}]}\n"
+text hoHealth "{\"status\":\"ok\",\"model\":\""
+text hoHealth2 "\",\"context\":"
+text hxListen "Ready at http://"
+text hxColon ":"
+text hxBusy "cannot listen on that address and port"
+
+fn jWs p ulong to ulong
+q = p
+while lt q get hqN 0 bound 100000000
+c = get hqBuf q
+if or or eq c 32 eq c 10 or eq c 13 eq c 9
+q = add q 1
+else
+break
+end
+end
+ret q
+end
+
+fn jNo p ulong to ulong
+put hqBad 0 1
+ret p
+end
+
+fn jHex p ulong to ulong
+v = ulong 0
+for i ulong 4
+if ge add p i get hqN 0
+put hqBad 0 1
+ret 0
+end
+c = ulong get hqBuf add p i
+d = ulong 99
+if and ge c 48 le c 57
+d = sub c 48
+end
+if and ge or c 32 97 le or c 32 102
+d = sub or c 32 87
+end
+if eq d 99
+put hqBad 0 1
+ret 0
+end
+v = or shl v 4 d
+end
+ret v
+end
+
+fn jUtf v ulong to void
+if lt v 128
+ctIn1 uchar v
+ret
+end
+if lt v 2048
+ctIn1 uchar or 0xc0 shr v 6
+else
+if lt v 65536
+ctIn1 uchar or 0xe0 shr v 12
+else
+ctIn1 uchar or 0xf0 shr v 18
+ctIn1 uchar or 0x80 and shr v 12 63
+end
+ctIn1 uchar or 0x80 and shr v 6 63
+end
+ctIn1 uchar or 0x80 and v 63
+end
+
+note Past the text that starts at p. With keep set, its characters are added to ctIn.
+fn jText p ulong keep bool to ulong
+if or ge p get hqN 0 ne get hqBuf p 34
+ret jNo p
+end
+q = add p 1
+while lt q get hqN 0 bound 100000000
+c = ulong get hqBuf q
+if eq c 34
+ret add q 1
+end
+if lt c 32
+ret jNo q
+end
+q = add q 1
+if ne c 92
+if keep
+ctIn1 uchar c
+end
+continue
+end
+if ge q get hqN 0
+ret jNo q
+end
+c = ulong get hqBuf q
+q = add q 1
+if eq c 117
+v = jHex q
+q = add q 4
+if and ge v 0xd800 lt v 0xdc00
+w = ulong 0
+if and lt add q 1 get hqN 0 and eq get hqBuf q 92 eq get hqBuf add q 1 117
+w = jHex add q 2
+end
+if and ge w 0xdc00 lt w 0xe000
+v = add 65536 or shl sub v 0xd800 10 sub w 0xdc00
+q = add q 6
+else
+v = 0xfffd
+end
+end
+if and ge v 0xd800 lt v 0xe000
+v = 0xfffd
+end
+if ne get hqBad 0 0
+ret q
+end
+if keep
+jUtf v
+end
+continue
+end
+o = ulong 0
+if or eq c 34 or eq c 92 eq c 47
+o = c
+end
+if eq c 110
+o = 10
+end
+if eq c 116
+o = 9
+end
+if eq c 114
+o = 13
+end
+if eq c 98
+o = 8
+end
+if eq c 102
+o = 12
+end
+if eq o 0
+ret jNo q
+end
+if keep
+ctIn1 uchar o
+end
+end
+ret jNo q
+end
+
+fn jDigit p ulong to bool
+if ge p get hqN 0
+ret false
+end
+c = get hqBuf p
+ret and ge c 48 le c 57
+end
+
+fn jNum p ulong to ulong
+q = p
+if eq get hqBuf q 45
+q = add q 1
+end
+if not jDigit q
+ret jNo q
+end
+if and eq get hqBuf q 48 jDigit add q 1
+ret jNo q
+end
+while jDigit q bound 100000000
+q = add q 1
+end
+if and lt q get hqN 0 eq get hqBuf q 46
+q = add q 1
+if not jDigit q
+ret jNo q
+end
+while jDigit q bound 100000000
+q = add q 1
+end
+end
+if and lt q get hqN 0 eq or get hqBuf q 32 101
+q = add q 1
+if and lt q get hqN 0 or eq get hqBuf q 43 eq get hqBuf q 45
+q = add q 1
+end
+if not jDigit q
+ret jNo q
+end
+while jDigit q bound 100000000
+q = add q 1
+end
+end
+ret q
+end
+
+fn jWord p ulong s view uchar * to bool
+if gt add p len s get hqN 0
+ret false
+end
+for i ulong len s bound 64
+if ne get hqBuf add p i get s i
+ret false
+end
+end
+ret true
+end
+
+text jTrue "true"
+text jFalse "false"
+text jNull "null"
+
+note Past the value at p. hqBad is set when it is not JSON.
+fn jSkip p0 ulong to ulong
+p = jWs p0
+if ge p get hqN 0
+ret jNo p
+end
+c = get hqBuf p
+if eq c 34
+ret jText p false
+end
+if or eq c 45 jDigit p
+ret jNum p
+end
+if or jWord p jTrue jWord p jNull
+ret add p 4
+end
+if jWord p jFalse
+ret add p 5
+end
+if and ne c 123 ne c 91
+ret jNo p
+end
+if ge get hqDeep 0 64
+ret jNo p
+end
+put hqDeep 0 add get hqDeep 0 1
+obj = eq c 123
+fin = uchar 93
+if obj
+fin = 125
+end
+q = jWs add p 1
+if and lt q get hqN 0 eq get hqBuf q fin
+put hqDeep 0 sub get hqDeep 0 1
+ret add q 1
+end
+while lt q get hqN 0 bound 100000000
+if obj
+q = jWs jText jWs q false
+if or ge q get hqN 0 ne get hqBuf q 58
+ret jNo q
+end
+q = add q 1
+end
+q = jWs jSkip q
+if or ne get hqBad 0 0 ge q get hqN 0
+ret jNo q
+end
+c = get hqBuf q
+q = add q 1
+if eq c fin
+put hqDeep 0 sub get hqDeep 0 1
+ret q
+end
+if ne c 44
+ret jNo q
+end
+q = jWs q
+end
+ret jNo q
+end
+
+note Where the value of a key starts in the checked object at p, or 0. The last one wins, as in most readers.
+fn jFind p ulong s view uchar * to ulong
+if ne get hqBuf p 123
+ret 0
+end
+hit = ulong 0
+q = jWs add p 1
+while eq get hqBuf q 34 bound 100000000
+k = add q 1
+q = jText q false
+same = and eq sub sub q k 1 len s jWord k s
+q = jWs add jWs q 1
+if same
+hit = q
+end
+q = jWs jSkip q
+if ne get hqBuf q 44
+break
+end
+q = jWs add q 1
+end
+ret hit
+end
+
+note The number at p
+fn jReal p ulong to f64
+q = p
+neg1 = false
+if eq get hqBuf q 45
+neg1 = true
+q = add q 1
+end
+v = 0.0f64
+while jDigit q bound 100000000
+v = add mul v 10.0f64 f64 sub get hqBuf q 48
+q = add q 1
+end
+if and lt q get hqN 0 eq get hqBuf q 46
+q = add q 1
+k = 1.0f64
+while jDigit q bound 100000000
+if lt k 1000000000000000.0f64
+k = mul k 10.0f64
+v = add v div f64 sub get hqBuf q 48 k
+end
+q = add q 1
+end
+end
+if and lt q get hqN 0 eq or get hqBuf q 32 101
+q = add q 1
+dn = eq get hqBuf q 45
+if or dn eq get hqBuf q 43
+q = add q 1
+end
+e = ulong 0
+while jDigit q bound 100000000
+e = add mul e 10 ulong sub get hqBuf q 48
+if gt e 400
+e = 400
+end
+q = add q 1
+end
+for i ulong e bound 400
+if dn
+v = div v 10.0f64
+else
+v = mul v 10.0f64
+end
+end
+end
+if neg1
+ret neg v
+end
+ret v
+end
+
+fn hrByte c uchar to void
+n = get hrN 0
+if ge n len hrBuf
+rn = enlarge hrBuf add mul n 2 65536
+cgNeed rn
+end
+put hrBuf n c
+put hrN 0 add n 1
+end
+
+fn hrStr s view uchar * to void
+for i ulong len s bound 1000000
+hrByte get s i
+end
+end
+
+fn hrU64 v ulong to void
+p = ceDigits v
+while lt p 32 bound 32
+hrByte get ceNum p
+p = add p 1
+end
+end
+
+fn hrName to void
+for i ulong get hsNameN 0 bound 256
+hrByte get hsName i
+end
+end
+
+fn hrHex4 v ulong to void
+for i ulong 4
+d = and shr v sub 12 mul i 4 15
+if lt d 10
+hrByte uchar add 48 d
+else
+hrByte uchar add 87 d
+end
+end
+end
+
+note gnText[a .. e) as the inside of a JSON text. Bytes that are not UTF-8 become the replacement character.
+fn hrText a ulong e ulong to void
+p = a
+while lt p e bound 1000000000
+c = get gnText p
+n = ulong 1
+if ge c 128
+n = 0
+if and ge c 0xc2 lt c 0xe0
+n = 2
+end
+if eq and c 0xf0 0xe0
+n = 3
+end
+if and ge c 0xf0 lt c 0xf5
+n = 4
+end
+if gt add p n e
+n = 0
+end
+i = ulong 1
+while lt i n bound 4
+if ne and get gnText add p i 0xc0 0x80
+n = 0
+end
+i = add i 1
+end
+end
+if eq n 0
+hrByte 0xef
+hrByte 0xbf
+hrByte 0xbd
+p = add p 1
+continue
+end
+if or eq c 34 eq c 92
+hrByte 92
+hrByte c
+else
+if eq c 10
+hrByte 92
+hrByte 110
+else
+if lt c 32
+hrByte 92
+hrByte 117
+hrHex4 ulong c
+else
+for i ulong n bound 4
+hrByte get gnText add p i
+end
+end
+end
+end
+p = add p n
+end
+end
+
+note Send hrBuf. A reader that has gone away, or takes nothing for 20 seconds, ends the answer.
+fn hsFlush to void
+p = ulong 0
+n = get hrN 0
+while and lt p n eq get hsGone 0 0 bound 1000000000
+r = waitio get hsFd 0 4 20000000000
+if le r 0
+put hsGone 0 1
+else
+m = sub n p
+if gt m 65536
+m = 65536
+end
+for i ulong m bound 65536
+put hsIo i get hrBuf add p i
+end
+w = send get hsFd 0 hsIo 0 m 64
+if gt w 0
+p = add p ulong w
+else
+if ne w -11
+put hsGone 0 1
+end
+end
+end
+end
+put hrN 0 0
+end
+
+note Send the answer built in hrBuf behind the header s, s2 and the answer's length.
+fn hsSend s view uchar * s2 view uchar * to void
+n = get hrN 0
+hrStr s
+hrStr s2
+hrU64 n
+hrStr hxEnd
+m = sub get hrN 0 n
+note The header was written last. It moves to the front through gnText, which is free by now.
+rn = enlarge gnText m
+cgNeed rn
+for i ulong m bound 65536
+put gnText i get hrBuf add n i
+end
+i = n
+while gt i 0 bound 1000000000
+i = sub i 1
+put hrBuf add i m get hrBuf i
+end
+for j ulong m bound 65536
+put hrBuf j get gnText j
+end
+hsFlush
+end
+
+fn hsError s view uchar * msg view uchar * code ulong to void
+put hrN 0 0
+hrStr heA
+hrStr msg
+hrStr heB
+hrU64 code
+hrStr heC
+hsSend s hxErr
+end
+
+note A header line named s, in any letter case: where its value starts, or 0
+fn hqHeader s view uchar * to ulong
+p = ulong 0
+e = get hqBody 0
+while lt add p len s e bound 65536
+if eq get hqBuf p 10
+same = true
+for i ulong len s bound 64
+c = get hqBuf add add p 1 i
+if and ge c 65 le c 90
+c = add c 32
+end
+if ne c get s i
+same = false
+break
+end
+end
+if same
+ret jWs add add p 1 len s
+end
+end
+p = add p 1
+end
+ret 0
+end
+
+note Read one request into hqBuf. 0 good, 1 nothing came, 2 not HTTP, 3 too large. All of it must come within 30 seconds.
+fn hqRead to ulong
+rn = enlarge hqBuf add CH_HEAD 4096
+cgNeed rn
+put hqN 0 0
+put hqBody 0 0
+need = ulong 0
+t0 = monons
+while true bound 1000000000
+n = get hqN 0
+if and gt get hqBody 0 0 ge n need
+put hqN 0 need
+ret 0
+end
+if and eq get hqBody 0 0 ge n CH_HEAD
+ret 3
+end
+wt = sub 30000000000 sub monons t0
+if le wt 0
+ret 1
+end
+r = waitio get hsFd 0 1 wt
+if le r 0
+ret 1
+end
+m = sub len hqBuf n
+if gt m 65536
+m = 65536
+end
+g = recv get hsFd 0 hsIo 0 m 64
+if le g 0
+if and eq g 0 gt n 0
+ret 2
+end
+ret 1
+end
+for i ulong ulong g bound 65536
+put hqBuf add n i get hsIo i
+end
+put hqN 0 add n ulong g
+if eq get hqBody 0 0
+p = ulong 0
+if gt n 3
+p = sub n 3
+end
+while le add p 4 get hqN 0 bound 100000000
+if jWord p hxEnd
+put hqBody 0 add p 4
+break
+end
+p = add p 1
+end
+if gt get hqBody 0 0
+if gt hqHeader hxChunk 0
+ret 2
+end
+v = hqHeader hxLen
+b = ulong 0
+if gt v 0
+if not jDigit v
+ret 2
+end
+while jDigit v bound 32
+b = add mul b 10 ulong sub get hqBuf v 48
+v = add v 1
+if gt b CH_BODY
+ret 3
+end
+end
+else
+if eq get hqBuf 0 80
+ret 2
+end
+end
+need = add get hqBody 0 b
+note Spare bytes at the end let a check look a few bytes past the last one.
+rn = enlarge hqBuf add need 64
+cgNeed rn
+end
+end
+end
+ret 2
+end
+
+fn hoHead kind ulong to void
+hrStr hoId
+if eq kind 2
+hrStr hoCmpl
+else
+hrStr hoChat
+end
+hrU64 get hsSeq 0
+if eq kind 0
+hrStr hoObjA
+end
+if eq kind 1
+hrStr hoObjB
+end
+if eq kind 2
+hrStr hoObjC
+end
+hrU64 get hsTime 0
+hrStr hoModel
+hrName
+end
+
+fn hoWhy to void
+if eq get gnWhy 0 1
+hrStr hoStop
+else
+hrStr hoLen
+end
+end
+
+fn hoUsage np ulong to void
+hrStr hoUseA
+hrU64 np
+hrStr hoUseB
+hrU64 get gnMade 0
+hrStr hoUseC
+hrU64 add np get gnMade 0
+hrStr hoUseD
+hrU64 get gnReused 0
+hrStr hoUseE
+hrStr hoTime
+hrU64 div get gnPreNs 0 1000000
+hrStr hoTime2
+hrU64 div get gnDecNs 0 1000000
+hrByte 125
+end
+
+note Add a content value to ctIn: a text, or a list of parts of type text
+fn hqContent p ulong to bool
+c = get hqBuf p
+if eq c 34
+z = jText p true
+ret true
+end
+if jWord p jNull
+ret true
+end
+if ne c 91
+ret false
+end
+q = jWs add p 1
+while ne get hqBuf q 93 bound 100000000
+t = jFind q hkText
+if or eq t 0 ne get hqBuf t 34
+ret false
+end
+z = jText t true
+q = jWs jSkip q
+if eq get hqBuf q 44
+q = jWs add q 1
+end
+end
+ret true
+end
+
+fn hqRole p ulong s view uchar * to bool
+ret and jWord add p 1 s eq get hqBuf add add p 1 len s 34
+end
+
+fn hqMessages p ulong to bool
+if ne get hqBuf p 91
+ret false
+end
+q = jWs add p 1
+if ne get hqBuf q 123
+ret false
+end
+r = jFind q hkRole
+if eq r 0
+ret false
+end
+gnBegin hqRole r hkSys
+while ne get hqBuf q 93 bound 100000000
+if ne get hqBuf q 123
+ret false
+end
+r = jFind q hkRole
+c = jFind q hkCont
+if or eq r 0 eq c 0
+ret false
+end
+put ctInN 0 0
+if not or hqRole r hkSys or hqRole r hkUser hqRole r hkAst
+ret false
+end
+z = jText r true
+ctIn1 10
+if not hqContent c
+ret false
+end
+gnMessage
+q = jWs jSkip q
+if eq get hqBuf q 44
+q = jWs add q 1
+end
+end
+gnAsk
+ret true
+end
+
+fn hqStops p ulong to bool
+q = p
+many = eq get hqBuf q 91
+if jWord q jNull
+ret true
+end
+if many
+q = jWs add q 1
+end
+while eq get hqBuf q 34 bound 100000000
+k = get gnStops 0
+put ctInN 0 0
+q = jWs jText q true
+b = get gnStopAt k
+m = get ctInN 0
+if or ge k 4 or eq m 0 gt add b m 1024
+ret false
+end
+for i ulong m bound 1024
+put gnStop add b i get ctIn i
+end
+put gnStops 0 add k 1
+put gnStopAt add k 1 add b m
+if or not many ne get hqBuf q 44
+break
+end
+q = jWs add q 1
+end
+ret or not many eq get hqBuf q 93
+end
+
+note The generation settings in the object at b. False when one is out of range.
+fn hqSettings b ulong to bool
+put gnTemp 0 0.0f32
+put gnTop 0 1.0f32
+put gnSeed 0 ulong realns
+put gnMax 0 get mdCtx 0
+put gnStops 0 0
+put gnStopAt 0 0
+p = jFind b hkTemp
+if and gt p 0 not jWord p jNull
+v = jReal p
+if or lt v 0.0f64 gt v 2.0f64
+ret false
+end
+put gnTemp 0 f32 v
+end
+p = jFind b hkTop
+if and gt p 0 not jWord p jNull
+v = jReal p
+if or le v 0.0f64 gt v 1.0f64
+ret false
+end
+put gnTop 0 f32 v
+end
+p = jFind b hkSeed
+if and gt p 0 not jWord p jNull
+put gnSeed 0 bitcast ulong long jReal p
+end
+p = jFind b hkMax2
+if eq p 0
+p = jFind b hkMax
+end
+if and gt p 0 not jWord p jNull
+v = jReal p
+if or lt v 1.0f64 not jDigit p
+ret false
+end
+if lt v f64 get mdCtx 0
+put gnMax 0 ulong v
+end
+end
+p = jFind b hkStop
+if gt p 0
+ret hqStops p
+end
+ret true
+end
+
+fn hsAnswer chat bool to void
+b = jWs get hqBody 0
+put hqBad 0 0
+put hqDeep 0 0
+e = jWs jSkip b
+if or or ne get hqBad 0 0 ne e get hqN 0 ne get hqBuf b 123
+hsError hxBad heJson 400
+ret
+end
+if not hqSettings b
+hsError hxBad heArg 400
+ret
+end
+if chat
+p = jFind b hkMsgs
+if eq p 0
+hsError hxBad heMsgs 400
+ret
+end
+if not hqMessages p
+hsError hxBad heMsgs 400
+ret
+end
+else
+p = jFind b hkPrompt
+if or eq p 0 ne get hqBuf p 34
+hsError hxBad hePrompt 400
+ret
+end
+put ctN 0 0
+put ctInN 0 0
+z = jText p true
+ctEncode 0 get ctInN 0
+if eq get ctN 0 0
+hsError hxBad hePrompt 400
+ret
+end
+end
+np = get ctN 0
+if ge np get mdCtx 0
+hsError hxBad heLong 400
+ret
+end
+put hsSeq 0 add get hsSeq 0 1
+put hsTime 0 div ulong realns 1000000000
+p = jFind b hkStream
+live = false
+if gt p 0
+live = jWord p jTrue
+end
+use = false
+p = jFind b hkUse
+if gt p 0
+p = jFind p hkUse2
+if gt p 0
+use = jWord p jTrue
+end
+end
+kind = ulong 2
+if chat
+kind = 0
+if live
+kind = 1
+end
+end
+put hrN 0 0
+if live
+hrStr hxSse
+if chat
+hrStr hoData
+hoHead 1
+hrStr hoFirst
+hrStr hoEndMsg
+hrStr hoNull
+hrByte 125
+hrStr hoGap
+end
+hsFlush
+end
+ok = gnPrompt
+while and eq get hsGone 0 0 gnNext bound 100000000
+s = get gnSent 0
+t = gnSafe
+if and live gt t s
+hrStr hoData
+hoHead kind
+if chat
+hrStr hoDelta
+hrText s t
+hrStr hoEndMsg
+else
+hrStr hoTxt
+hrText s t
+hrStr hoEndTxt
+end
+hrStr hoNull
+hrByte 125
+hrStr hoGap
+hsFlush
+end
+put gnSent 0 t
+if eq get gnWhy 0 1
+break
+end
+end
+if ne get hsGone 0 0
+ret
+end
+t = get gnTextN 0
+if live
+s = get gnSent 0
+hrStr hoData
+hoHead kind
+if chat
+if gt t s
+hrStr hoDelta
+hrText s t
+hrByte 34
+else
+hrStr hoLast
+end
+hrStr hoEndLast
+else
+hrStr hoTxt
+hrText s t
+hrStr hoEndTxt
+end
+hoWhy
+hrByte 125
+hrStr hoGap
+if use
+hrStr hoData
+hoHead kind
+hrStr hoNoCh
+hoUsage np
+hrByte 125
+hrStr hoGap
+end
+hrStr hoDone
+hsFlush
+ret
+end
+hoHead kind
+if chat
+hrStr hoMsg
+hrText 0 t
+hrStr hoEndMsg
+else
+hrStr hoTxt
+hrText 0 t
+hrStr hoEndTxt
+end
+hoWhy
+hoUsage np
+hrStr hoClose
+hsSend hxOk hxErr
+end
+
+note True when the address in the first line, after the method, is s
+fn hqPath s view uchar * to bool
+p = ulong 0
+while and lt p get hqBody 0 and ne get hqBuf p 32 ne get hqBuf p 13 bound 65536
+p = add p 1
+end
+ret jWord p s
+end
+
+fn hsHandle to void
+put hsGone 0 0
+put hrN 0 0
+r = hqRead
+if eq r 1
+ret
+end
+if eq r 2
+hsError hxBad heHttp 400
+ret
+end
+if eq r 3
+hsError hxBig heBig 413
+ret
+end
+if jWord 0 hxChat
+hsAnswer true
+ret
+end
+if jWord 0 hxComp
+hsAnswer false
+ret
+end
+if jWord 0 hxGetHealth
+hrStr hoHealth
+hrName
+hrStr hoHealth2
+hrU64 get mdCtx 0
+hrStr hoClose
+hsSend hxOk hxErr
+ret
+end
+if jWord 0 hxGetModels
+hrStr hoMods
+hrName
+hrStr hoMods2
+hsSend hxOk hxErr
+ret
+end
+if jWord 0 hxGetPage
+hrStr pgHtml
+hsSend hxOk hxPage
+ret
+end
+if or or hqPath hxP1 hqPath hxP2 or hqPath hxP3 or hqPath hxP4 hqPath hxP5
+hsError hxVerb heVerb 405
+ret
+end
+hsError hxNone heNone 404
+end
+
+fn hsServe ip view uchar * port ulong to void
+fd = socknew 2 524289 0
+if lt fd 0
+ceFail hxBusy
+end
+s = int fd
+one = new uchar 4 0
+put one 0 1
+r = sockopt s 1 2 one 0 4
+a = new uchar 16 0
+put a 0 2
+put a 2 uchar shr port 8
+put a 3 uchar and port 255
+k = ulong 4
+v = ulong 0
+for i ulong len ip bound 16
+c = get ip i
+if eq c 46
+put a k uchar v
+k = add k 1
+v = 0
+else
+if and ge c 48 le c 57
+v = add mul v 10 ulong sub c 48
+end
+end
+end
+put a k uchar v
+r = bind s a 0 16
+if lt r 0
+ceFail hxBusy
+end
+r = listen s 64
+if lt r 0
+ceFail hxBusy
+end
+ceStr 2 hxListen
+ceStr 2 ip
+ceStr 2 hxColon
+ceU64 2 port
+ceStr 2 ceNl
+while true bound 0x7fffffffffffffff
+c = accept s 524288
+if lt c 0
+z = sleepns 10000000
+continue
+end
+put hsFd 0 int c
+hsHandle
+z = shutdown int c 1
+z = fclose int c
+end
+end

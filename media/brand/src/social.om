@@ -5,9 +5,9 @@ note Social preview card: 1920x960, scaled to 1280x640 by the build.
 
 text t_omega "x86"
 text t_blood ".blood"
-text t_tag "A transformer written in Blood, compiled by "
+text t_tag "A language model on your CPU, compiled by "
 text t_omg "Omega."
-text t_stats " A transformer in Blood, matched to NumPy "
+text t_stats " Same answers as Arm, bit for bit "
 
 fn main to int
   load_bits

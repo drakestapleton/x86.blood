@@ -5,3 +5,12 @@ License: MIT (see LICENSE).
 lib/, checks/ and verify/ come from Drake Stapleton's Blood library, under the
 same license. render/ and media/brand/src/ draw this page's art in Omega. They
 come from CUDA.blood by the same author, under the same license.
+
+engine/ and check/ are by the same author, under the same license.
+engine/unicode.om is a table made from the Unicode Character Database,
+Copyright (c) Unicode, Inc., used under the Unicode License v3
+(https://www.unicode.org/license.txt).
+check/tokens.jsonl holds the output of Hugging Face's tokenizers 0.23.3, and
+check/answers.jsonl the output of llama.cpp, both for SmolLM2-135M-Instruct.
+The model is by Hugging Face, Apache License 2.0. It is downloaded by
+get-model.sh and is not part of this project.

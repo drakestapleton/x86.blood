@@ -1,0 +1,840 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Reads a GGUF version 3 model file: settings, vocabulary and weights.
+
+const CG_SLOTS ulong 10
+const CG_MAXLAY ulong 256
+
+global cgFd int 1
+global cgPos ulong 1
+global cgAt ulong 1
+global cgEnd ulong 1
+global cgBuf uchar 1048576
+global cgKey uchar 256
+global cgKeyN ulong 1
+global cgVal uchar 256
+global cgValN ulong 1
+
+global cmLayers ulong 1
+global cmDim ulong 1
+global cmFfn ulong 1
+global cmHeads ulong 1
+global cmKv ulong 1
+global cmHd ulong 1
+global cmVocab ulong 1
+global cmCtx ulong 1
+global cmEps f32 1
+global cmBase f32 1
+global cmBos ulong 1
+global cmEos ulong 1
+
+note Top-level tensors use row 256: slot 0 the embedding, 1 the last norm, 2 the output matrix.
+note Layer slots: 0 norm, 1 q, 2 k, 3 v, 4 o, 5 norm, 6 gate, 7 up, 8 down.
+global cwKind ulong 2570
+global cwOff ulong 2570
+global cwCols ulong 2570
+global cwRows ulong 2570
+global cgTN ulong 1
+global cgTSlot ulong 2570
+global cgTType ulong 2570
+global cgTOff ulong 2570
+global cgTNel ulong 2570
+global cwUsedF ulong 1
+global cwUsedQ ulong 1
+global cwBytes ulong 1
+
+global cvRaw uchar *
+global cvOff uint *
+global cvLen uint *
+global cvType uchar *
+global cvN ulong 1
+global cvHash uint *
+global cvPairK ulong *
+global cvPairR uint *
+global cvPairT uint *
+global cvBack short 512
+
+text cgEOpen "cannot open the model file"
+text cgEShort "the model file is cut short"
+text cgEMagic "this is not a GGUF version 3 file"
+text cgEArch "this engine runs models whose GGUF architecture is llama"
+text cgEPre "this engine has the SmolLM tokenizer only; the file asks for another one"
+text cgEType "a tensor uses a number format this engine does not read; use an F32, F16, BF16, Q8_0, Q4_0 or Q4_1 file"
+text cgEShape "a tensor has an unexpected shape"
+text cgEMiss "the model file has a missing tensor or setting"
+text cgEMem "not enough memory for the model"
+text cgEVal "the model file has a damaged setting"
+
+text cgKArch "general.architecture"
+text cgVArch "llama"
+text cgKLay "llama.block_count"
+text cgKCtx "llama.context_length"
+text cgKDim "llama.embedding_length"
+text cgKFfn "llama.feed_forward_length"
+text cgKHead "llama.attention.head_count"
+text cgKKv "llama.attention.head_count_kv"
+text cgKEps "llama.attention.layer_norm_rms_epsilon"
+text cgKBase "llama.rope.freq_base"
+text cgKTok "tokenizer.ggml.tokens"
+text cgKType "tokenizer.ggml.token_type"
+text cgKMerge "tokenizer.ggml.merges"
+text cgKPre "tokenizer.ggml.pre"
+text cgVPre "smollm"
+text cgKBos "tokenizer.ggml.bos_token_id"
+text cgKEos "tokenizer.ggml.eos_token_id"
+text cgKAlign "general.alignment"
+
+text cgT0 "token_embd.weight"
+text cgT1 "output_norm.weight"
+text cgT2 "output.weight"
+text cgL0 "attn_norm.weight"
+text cgL1 "attn_q.weight"
+text cgL2 "attn_k.weight"
+text cgL3 "attn_v.weight"
+text cgL4 "attn_output.weight"
+text cgL5 "ffn_norm.weight"
+text cgL6 "ffn_gate.weight"
+text cgL7 "ffn_up.weight"
+text cgL8 "ffn_down.weight"
+
+fn cgFill to void
+got = pread get cgFd 0 cgBuf 0 1048576 long get cgPos 0
+if le got 0
+ceFail cgEShort
+end
+put cgPos 0 add get cgPos 0 ulong got
+put cgAt 0 0
+put cgEnd 0 ulong got
+end
+
+fn cgU8 to ulong
+if ge get cgAt 0 get cgEnd 0
+cgFill
+end
+p = get cgAt 0
+put cgAt 0 add p 1
+ret ulong get cgBuf p
+end
+
+fn cgSeek to_pos ulong to void
+put cgPos 0 to_pos
+put cgAt 0 0
+put cgEnd 0 0
+end
+
+fn cgHere to ulong
+ret sub get cgPos 0 sub get cgEnd 0 get cgAt 0
+end
+
+fn cgUn n ulong to ulong
+v = ulong 0
+for i ulong n bound 8
+b = cgU8
+v = or v shl b shl i 3
+end
+ret v
+end
+
+note A length read from the file. One past 2^40 can only be damage.
+fn cgLen to ulong
+v = cgUn 8
+if gt v 1099511627776
+ceFail cgEVal
+end
+ret v
+end
+
+fn cgReadKey to void
+n = cgLen
+if gt n 255
+ceFail cgEVal
+end
+for i ulong n bound 256
+put cgKey i uchar cgU8
+end
+put cgKeyN 0 n
+end
+
+fn cgReadVal to void
+n = cgLen
+put cgValN 0 n
+if gt n 255
+cgSeek add cgHere n
+ret
+end
+for i ulong n bound 256
+put cgVal i uchar cgU8
+end
+end
+
+fn cgKeyIs ps ulong s view uchar * to bool
+if ne sub get cgKeyN 0 ps len s
+ret false
+end
+for i ulong len s bound 256
+if ne get cgKey add ps i get s i
+ret false
+end
+end
+ret true
+end
+
+fn cgValIs s view uchar * to bool
+if ne get cgValN 0 len s
+ret false
+end
+for i ulong len s bound 256
+if ne get cgVal i get s i
+ret false
+end
+end
+ret true
+end
+
+fn cgSize t ulong to ulong
+if or or eq t 0 eq t 1 eq t 7
+ret 1
+end
+if or eq t 2 eq t 3
+ret 2
+end
+if or or eq t 4 eq t 5 eq t 6
+ret 4
+end
+if or or eq t 10 eq t 11 eq t 12
+ret 8
+end
+ceFail cgEVal
+ret 0
+end
+
+fn cgSkip t ulong to void
+if eq t 8
+n = cgLen
+cgSeek add cgHere n
+ret
+end
+if eq t 9
+e = cgUn 4
+n = cgLen
+if eq e 8
+for i ulong n bound 100000000
+m = cgLen
+if le m sub get cgEnd 0 get cgAt 0
+put cgAt 0 add get cgAt 0 m
+else
+cgSeek add cgHere m
+end
+end
+ret
+end
+cgSeek add cgHere mul n cgSize e
+ret
+end
+z = cgUn cgSize t
+end
+
+note An integer setting of any width
+fn cgInt t ulong to ulong
+if or ge t 8 eq t 6
+if lt t 10
+ceFail cgEVal
+end
+end
+ret cgUn cgSize t
+end
+
+fn cgF32 t ulong to f32
+if ne t 6
+ceFail cgEVal
+end
+ret bitcast f32 uint cgUn 4
+end
+
+fn cgHashAt a ulong n ulong to ulong
+h = ulong 2166136261
+for i ulong n bound 1000000
+h = and mul xor h ulong get cvRaw add a i 16777619 0xffffffff
+end
+ret and xor h shr h 15 sub len cvHash 1
+end
+
+note The token whose bytes are cvRaw[a .. a + n), or -1
+fn cgFind a ulong n ulong to long
+h = cgHashAt a n
+while true bound 100000000
+c = ulong get cvHash h
+if eq c 0
+ret -1
+end
+id = sub c 1
+if eq ulong get cvLen id n
+b = ulong get cvOff id
+same = true
+for i ulong n bound 1000000
+if ne get cvRaw add a i get cvRaw add b i
+same = false
+break
+end
+end
+if same
+ret long id
+end
+end
+h = and add h 1 sub len cvHash 1
+end
+ret -1
+end
+
+fn cgPairSlot key ulong to ulong
+h = and xor mul and key 0xffffffff 2654435761 shr key 21 sub len cvPairK 1
+while true bound 100000000
+k = get cvPairK h
+if or eq k 0 eq k key
+ret h
+end
+h = and add h 1 sub len cvPairK 1
+end
+ret 0
+end
+
+fn cgPairKey a ulong b ulong to ulong
+ret add or shl a 32 b 1
+end
+
+note GPT-2 writes each byte as a printable letter; cvBack turns the letter's number back into the byte.
+fn cgBackInit to void
+for i ulong 512
+put cvBack i -1
+end
+n = ulong 0
+for b ulong 256
+if or or and ge b 33 le b 126 and ge b 161 le b 172 ge b 174
+put cvBack b short b
+else
+put cvBack add 256 n short b
+n = add n 1
+end
+end
+end
+
+fn cgNeed r long to void
+if lt r 0
+ceFail cgEMem
+end
+end
+
+fn cgTokens to void
+e = cgUn 4
+n = cgLen
+if or ne e 8 gt n 4000000
+ceFail cgEVal
+end
+put cvN 0 n
+rn = enlarge cvOff n
+cgNeed rn
+rn = enlarge cvLen n
+cgNeed rn
+rn = enlarge cvType n
+cgNeed rn
+rn = enlarge cvRaw 1048576
+cgNeed rn
+ps = ulong 0
+for id ulong n bound 4000000
+m = cgLen
+if gt m 65536
+ceFail cgEVal
+end
+if gt add ps add m 65536 len cvRaw
+rn = enlarge cvRaw mul len cvRaw 2
+cgNeed rn
+end
+note Keep the letters for now; the token types, which come later, say which tokens are plain text.
+for j ulong m bound 65536
+put cvRaw add ps j uchar cgU8
+end
+put cvOff id uint ps
+put cvLen id uint m
+ps = add ps m
+end
+end
+
+fn cgTypes to void
+e = cgUn 4
+n = cgLen
+if or ne e 5 ne n get cvN 0
+ceFail cgEVal
+end
+for i ulong n bound 4000000
+put cvType i uchar cgUn 4
+end
+note Ordinary tokens turn into their real bytes, in place, because those are never longer.
+h = ulong 1024
+while lt h mul n 2 bound 40
+h = mul h 2
+end
+rn = enlarge cvHash h
+cgNeed rn
+for id ulong n bound 4000000
+if eq get cvType id 1
+a = ulong get cvOff id
+m = ulong get cvLen id
+w = a
+i = ulong 0
+while lt i m bound 65536
+c = ulong get cvRaw add a i
+i = add i 1
+if ge c 128
+if or ge i m ne and c 0xe0 0xc0
+ceFail cgEVal
+end
+c = or shl and c 31 6 and ulong get cvRaw add a i 63
+i = add i 1
+end
+if ge c 512
+ceFail cgEVal
+end
+v = get cvBack c
+if lt v 0
+ceFail cgEVal
+end
+put cvRaw w uchar v
+w = add w 1
+end
+m = sub w a
+put cvLen id uint m
+if lt cgFind a m 0
+s = cgHashAt a m
+while ne get cvHash s 0 bound 100000000
+s = and add s 1 sub len cvHash 1
+end
+put cvHash s uint add id 1
+end
+end
+end
+end
+
+fn cgMerges to void
+e = cgUn 4
+n = cgLen
+if or ne e 8 or gt n 4000000 eq len cvHash 0
+ceFail cgEVal
+end
+h = ulong 1024
+while lt h mul n 2 bound 40
+h = mul h 2
+end
+rn = enlarge cvPairK h
+cgNeed rn
+rn = enlarge cvPairR h
+cgNeed rn
+rn = enlarge cvPairT h
+cgNeed rn
+last = sub get cvN 0 1
+base = add ulong get cvOff last ulong get cvLen last
+rn = enlarge cvRaw add base 262144
+cgNeed rn
+for r ulong n bound 4000000
+m = cgLen
+if gt m 65536
+ceFail cgEVal
+end
+note The two halves are letters with one space between them; a letter is never a plain space.
+ps = add base 1024
+la = ulong 0
+i = ulong 0
+w = ps
+while lt i m bound 65536
+c = cgU8
+i = add i 1
+if eq c 32
+la = sub w ps
+continue
+end
+if ge c 128
+d = cgU8
+c = or shl and c 31 6 and d 63
+i = add i 1
+end
+if ge c 512
+ceFail cgEVal
+end
+v = get cvBack c
+if lt v 0
+ceFail cgEVal
+end
+put cvRaw w uchar v
+w = add w 1
+end
+n2 = sub w ps
+a = cgFind ps la
+b = cgFind add ps la sub n2 la
+t = cgFind ps n2
+if and and ge a 0 ge b 0 ge t 0
+key = cgPairKey ulong a ulong b
+s = cgPairSlot key
+if eq get cvPairK s 0
+put cvPairK s key
+put cvPairR s uint r
+put cvPairT s uint t
+end
+end
+end
+end
+
+fn cgSettings n ulong to ulong
+al = ulong 32
+seen = ulong 0
+for i ulong n bound 65536
+cgReadKey
+t = cgUn 4
+if cgKeyIs 0 cgKArch
+cgReadVal
+if not cgValIs cgVArch
+ceFail cgEArch
+end
+seen = add seen 1
+continue
+end
+if cgKeyIs 0 cgKPre
+cgReadVal
+if not cgValIs cgVPre
+ceFail cgEPre
+end
+seen = add seen 1
+continue
+end
+if cgKeyIs 0 cgKLay
+put cmLayers 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKCtx
+put cmCtx 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKDim
+put cmDim 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKFfn
+put cmFfn 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKHead
+put cmHeads 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKKv
+put cmKv 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKEps
+put cmEps 0 cgF32 t
+continue
+end
+if cgKeyIs 0 cgKBase
+put cmBase 0 cgF32 t
+continue
+end
+if cgKeyIs 0 cgKBos
+put cmBos 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKEos
+put cmEos 0 cgInt t
+continue
+end
+if cgKeyIs 0 cgKAlign
+al = cgInt t
+continue
+end
+if cgKeyIs 0 cgKTok
+cgTokens
+continue
+end
+if cgKeyIs 0 cgKType
+cgTypes
+continue
+end
+if cgKeyIs 0 cgKMerge
+cgMerges
+continue
+end
+cgSkip t
+end
+if or ne seen 2 or eq al 0 eq len cvPairK 0
+ceFail cgEMiss
+end
+if eq get cmKv 0 0
+put cmKv 0 get cmHeads 0
+end
+if or or eq get cmDim 0 0 eq get cmHeads 0 0 or eq get cmFfn 0 0 or eq get cmLayers 0 0 eq get cmCtx 0 0
+ceFail cgEMiss
+end
+if or gt get cmLayers 0 CG_MAXLAY or gt get cmDim 0 65536 or gt get cmFfn 0 1048576 gt get cmCtx 0 16777216
+ceFail cgEVal
+end
+put cmVocab 0 get cvN 0
+put cmHd 0 div get cmDim 0 get cmHeads 0
+if or ne mul get cmHd 0 get cmHeads 0 get cmDim 0 or ne rem get cmHd 0 16 0 or ne rem get cmFfn 0 32 0 or ne rem get cmDim 0 32 0 ne rem get cmHeads 0 get cmKv 0 0
+ceFail cgEShape
+end
+ret al
+end
+
+note Which slot the tensor named in cgKey belongs in, or -1
+fn cgSlot to long
+top = mul CG_MAXLAY CG_SLOTS
+if cgKeyIs 0 cgT0
+ret long top
+end
+if cgKeyIs 0 cgT1
+ret long add top 1
+end
+if cgKeyIs 0 cgT2
+ret long add top 2
+end
+n = get cgKeyN 0
+if or lt n 8 ne get cgKey 3 46
+ret -1
+end
+p = ulong 4
+l = ulong 0
+while lt p n bound 12
+c = get cgKey p
+if or lt c 48 gt c 57
+break
+end
+l = add mul l 10 ulong sub c 48
+p = add p 1
+end
+if or ge p n ge l get cmLayers 0
+ret -1
+end
+p = add p 1
+b = long mul l CG_SLOTS
+if cgKeyIs p cgL0
+ret b
+end
+if cgKeyIs p cgL1
+ret add b 1
+end
+if cgKeyIs p cgL2
+ret add b 2
+end
+if cgKeyIs p cgL3
+ret add b 3
+end
+if cgKeyIs p cgL4
+ret add b 4
+end
+if cgKeyIs p cgL5
+ret add b 5
+end
+if cgKeyIs p cgL6
+ret add b 6
+end
+if cgKeyIs p cgL7
+ret add b 7
+end
+if cgKeyIs p cgL8
+ret add b 8
+end
+ret -1
+end
+
+fn cgWant s ulong c ulong r ulong to void
+if eq get cwKind s 0
+ceFail cgEMiss
+end
+if or ne get cwCols s c ne get cwRows s r
+ceFail cgEShape
+end
+end
+
+note Copy one tensor into memory. Kind 1 is f32; kind 2 is blocks of 32 bytes with one scale each.
+fn cgLoad s ulong t ulong nel ulong to void
+if or eq t 0 or eq t 1 eq t 30
+o = get cwUsedF 0
+put cwKind s 1
+put cwOff s o
+for i ulong nel bound 100000000000
+v = 0.0f32
+if eq t 0
+v = bitcast f32 uint cgUn 4
+end
+if eq t 1
+v = ceHalf cgUn 2
+end
+if eq t 30
+v = bitcast f32 uint shl cgUn 2 16
+end
+put vwF add o i v
+end
+put cwUsedF 0 add o nel
+ret
+end
+nb = shr nel 5
+if eq t 3
+o = get cwUsedF 0
+put cwKind s 1
+put cwOff s o
+for b ulong nb bound 100000000000
+k = ceHalf cgUn 2
+m = ceHalf cgUn 2
+a = add o shl b 5
+for i ulong 16
+v = cgU8
+put vwF add a i fma f32 and v 15 k m
+put vwF add a add i 16 fma f32 shr v 4 k m
+end
+end
+put cwUsedF 0 add o nel
+ret
+end
+o = get cwUsedQ 0
+put cwKind s 2
+put cwOff s o
+for b ulong nb bound 100000000000
+k = add o b
+put vwS k ceHalf cgUn 2
+a = shl k 5
+t0 = ulong 0
+if eq t 8
+for i ulong 32
+v = xor cgU8 128
+put vwQ add a i uchar v
+t0 = add t0 v
+end
+else
+for i ulong 16
+v = cgU8
+x = add and v 15 120
+y = add shr v 4 120
+put vwQ add a i uchar x
+put vwQ add a add i 16 uchar y
+t0 = add t0 add x y
+end
+end
+put vwN k uint shl t0 7
+end
+put cwUsedQ 0 add o nb
+end
+
+note Open the model. With words set, only the settings and the vocabulary are read.
+fn cgOpen path view uchar * n ulong words bool to void
+fd = fopen path 0 n 524288 0
+if lt fd 0
+ceFail cgEOpen
+end
+put cgFd 0 int fd
+magic = cgUn 4
+ver = cgUn 4
+if or ne magic 0x46554747 ne ver 3
+ceFail cgEMagic
+end
+nt = cgLen
+nk = cgLen
+cgBackInit
+al = cgSettings nk
+if words
+z = fclose int fd
+ret
+end
+nf = ulong 0
+nq = ulong 0
+k = ulong 0
+for i ulong nt bound 1000000
+cgReadKey
+nd = cgUn 4
+if gt nd 4
+ceFail cgEVal
+end
+c = ulong 1
+r = ulong 1
+for d ulong nd bound 4
+v = cgLen
+if eq d 0
+c = v
+else
+r = mul r v
+end
+end
+t = cgUn 4
+o = cgUn 8
+s = cgSlot
+if lt s 0
+continue
+end
+if or gt c 16777216 gt r 16777216
+ceFail cgEVal
+end
+nel = mul c r
+if and or eq t 8 or eq t 2 eq t 3 ne rem c 32 0
+ceFail cgEShape
+end
+if or eq t 8 eq t 2
+nq = add nq shr nel 5
+else
+if or or eq t 0 eq t 1 or eq t 3 eq t 30
+nf = add nf nel
+else
+ceFail cgEType
+end
+end
+put cwCols ulong s c
+put cwRows ulong s r
+put cgTSlot k ulong s
+put cgTType k t
+put cgTOff k o
+put cgTNel k nel
+k = add k 1
+end
+put cwBytes 0 add mul nf 4 mul nq 40
+rn = enlarge vwF nf
+cgNeed rn
+rn = enlarge vwQ mul nq 32
+cgNeed rn
+rn = enlarge vwS nq
+cgNeed rn
+rn = enlarge vwN nq
+cgNeed rn
+dat = mul div sub add cgHere al 1 al al
+for i ulong k bound 2570
+cgSeek add dat get cgTOff i
+cgLoad get cgTSlot i get cgTType i get cgTNel i
+end
+z = fclose int fd
+note Every tensor must be there, in the right shape.
+d = get cmDim 0
+f = get cmFfn 0
+kd = mul get cmKv 0 get cmHd 0
+top = mul CG_MAXLAY CG_SLOTS
+cgWant top d get cmVocab 0
+cgWant add top 1 d 1
+if eq get cwKind add top 2 0
+put cwKind add top 2 get cwKind top
+put cwOff add top 2 get cwOff top
+put cwCols add top 2 d
+put cwRows add top 2 get cmVocab 0
+end
+cgWant add top 2 d get cmVocab 0
+for l ulong get cmLayers 0 bound 256
+b = mul l CG_SLOTS
+cgWant b d 1
+cgWant add b 1 d d
+cgWant add b 2 d kd
+cgWant add b 3 d kd
+cgWant add b 4 d d
+cgWant add b 5 d 1
+cgWant add b 6 d f
+cgWant add b 7 d f
+cgWant add b 8 f d
+if or ne get cwKind b 1 ne get cwKind add b 5 1
+ceFail cgEType
+end
+end
+if ne get cwKind add top 1 1
+ceFail cgEType
+end
+end
