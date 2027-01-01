@@ -53,11 +53,8 @@ fn main to int
     tx = sub 1225 div add w_om w_bl 2
     set_pen 6 8 11 255
     draw_text F_SLAM_XL view t_omega add tx 9 399 0
-    draw_text F_SLAM_XL view t_blood add add tx w_om 9 399 0
     set_pen 168 255 0 255
     draw_text F_SLAM_XL view t_omega tx 390 0
-    set_pen 240 16 36 255
-    draw_text F_SLAM_XL view t_blood add tx w_om 390 0
 
     note The arc under the name, re-struck every frame.
     arc tx 470 add tx add w_om w_bl 466 mul f 5 14
@@ -85,7 +82,13 @@ fn main to int
 
     set_pen 142 156 170 255
     draw_text F_MONO_UI view t_plat 1225 664 1
-    emit 1920 680
+    note ".blood" is blood red on every repo.
+    tint 1920 680
+    set_pen 6 8 11 255
+    draw_text F_SLAM_XL view t_blood add add tx w_om 9 399 0
+    set_pen 240 16 36 255
+    draw_text F_SLAM_XL view t_blood add tx w_om 390 0
+    emit_plain 1920 680
   end
   ret 0
 end

@@ -44,11 +44,8 @@ fn main to int
   tx = sub 1262 div add w_om w_bl 2
   set_pen 6 8 11 255
   draw_text F_SLAM_XL view t_omega add tx 9 529 0
-  draw_text F_SLAM_XL view t_blood add add tx w_om 9 529 0
   set_pen 168 255 0 255
   draw_text F_SLAM_XL view t_omega tx 520 0
-  set_pen 240 16 36 255
-  draw_text F_SLAM_XL view t_blood add tx w_om 520 0
   arc tx 604 add tx add w_om w_bl 600 41 16
 
   sb_clear
@@ -69,6 +66,12 @@ fn main to int
   fill_rect sub 1262 add div pw 2 12 742 add pw 24 62
   set_pen 6 8 11 255
   draw_text F_MONO_HDR view t_stats 1262 785 1
-  emit 1920 960
+  note ".blood" is blood red on every repo.
+  tint 1920 960
+  set_pen 6 8 11 255
+  draw_text F_SLAM_XL view t_blood add add tx w_om 9 529 0
+  set_pen 240 16 36 255
+  draw_text F_SLAM_XL view t_blood add tx w_om 520 0
+  emit_plain 1920 960
   ret 0
 end

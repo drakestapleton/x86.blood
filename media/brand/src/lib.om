@@ -234,6 +234,43 @@ fn recolor n ulong to void
   end
 end
 
+note Recolor the whole frame in place, so the ".blood" drawn afterwards stays red.
+fn tint wd long ht long to void
+  y = long 0
+  while lt y ht bound 1081
+    base = ulong mul y 5760
+    for i ulong 5760
+      put outrow i get fb add base i
+    end
+    recolor ulong 5760
+    for i ulong 5760
+      put fb add base i get outrow i
+    end
+    y = add y 1
+  end
+end
+
+note Write the frame as it stands.
+fn emit_plain wd long ht long to void
+  y = long 0
+  while lt y ht bound 1081
+    base = ulong mul y 5760
+    n = ulong mul wd 3
+    for i ulong n
+      put outrow i get fb add base i
+    end
+    off = ulong 0
+    while lt off n bound 100000
+      k = write 1 outrow off sub n off
+      if le k 0
+        ret
+      end
+      off = add off ulong k
+    end
+    y = add y 1
+  end
+end
+
 fn emit wd long ht long to void
   y = long 0
   while lt y ht bound 1081
