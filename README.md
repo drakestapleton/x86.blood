@@ -1,6 +1,6 @@
-<p align="center">
-  <img src="media/brand/banner.webp" alt="x86.blood: an electrified blood drop with a blue Omega core. A language model on your CPU, compiled by Omega for x86-64." width="100%">
-</p>
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/head-x86-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/head-x86.webp"><img src="media/hub/head-x86.webp" width="100%" alt="x86.blood: A language model on x86-64, compiled by Omega. Its drop hops on a chip."></picture></p>
+
+<p align="center"><a href="https://github.com/drakestapleton/cuda.blood">CUDA</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/AMD.blood">AMD</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Intel.blood">Intel</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Apple.blood">Apple</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/ARM.blood">ARM</a> &nbsp;·&nbsp; <b>x86</b> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/SPIR.blood">SPIR</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/WebGPU.blood">WebGPU</a><br><a href="https://github.com/drakestapleton">All my projects</a></p>
 <p align="center">
   <img src="media/brand/badge-license.png" alt="License: MIT" height="28">
   <a href="https://github.com/drakestapleton/omega-mv"><img src="media/brand/badge-compiler.png" alt="Compiler: Omega 2.1.7" height="28"></a>
@@ -12,7 +12,7 @@
 
 # x86.blood: a language model on x86-64, compiled by Omega
 
-Chat with a real trained language model on a plain CPU. The engine is written in Omega, from the file reader to the web server, and builds into one static 124 KB program for x86-64 Linux that needs no libraries. It runs the [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) models from ordinary GGUF files.
+Chat with a real trained language model on a plain CPU. The engine is written in Omegese, from the file reader to the web server, and builds into one static 124 KB program for x86-64 Linux that needs no libraries. It runs the [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) models from ordinary GGUF files.
 
 <img src="media/brand/header-serve.png" alt="" width="100%">
 
@@ -90,7 +90,7 @@ It runs the SmolLM2 family. Other GGUF files are refused with a plain message.
 ```mermaid
 flowchart LR
   G["GGUF model file"] --> P
-  E["Engine in Omega"] --> O(["omc<br/>Omega compiler"])
+  E["Engine in Omegese"] --> O(["omc<br/>Omega compiler"])
   O --> P["one x86-64 program"]
   P --> T["terminal chat"]
   P --> S["web page and API"]
