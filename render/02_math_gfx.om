@@ -1,0 +1,779 @@
+note Module 02: Math, Color Blending, Distressed Shapes, AA Primitives, 3D Globe & Bold Omega Emblem
+note Register-lean design: every function holds <= 10 live registers inside nested loops.
+
+fn fsin x f64 to f64
+  k = long div x TAU
+  p = sub x mul f64 k TAU
+  if gt p PI
+    p = sub p TAU
+  end
+  if lt p neg PI
+    p = add p TAU
+  end
+  if gt p 1.5707963267948966
+    p = sub PI p
+  end
+  if lt p -1.5707963267948966
+    p = sub neg PI p
+  end
+  p2 = mul p p
+  t = sub 1.0 mul p2 0.013888888888888888
+  t = sub 1.0 mul mul p2 0.023809523809523808 t
+  t = sub 1.0 mul mul p2 0.05 t
+  t = sub 1.0 mul mul p2 0.16666666666666666 t
+  ret mul p t
+end
+
+fn fcos x f64 to f64
+  ret fsin add x 1.5707963267948966
+end
+
+fn clamp01 t f64 to f64
+  if lt t 0.0
+    ret 0.0
+  end
+  if gt t 1.0
+    ret 1.0
+  end
+  ret t
+end
+
+fn ease_out3 t f64 to f64
+  u = sub 1.0 clamp01 t
+  ret sub 1.0 mul u mul u u
+end
+
+fn smoothstep t f64 to f64
+  u = clamp01 t
+  ret mul u mul u sub 3.0 mul 2.0 u
+end
+
+fn hash2 x long y long seed ulong to ulong
+  h = xor seed add mul ulong add x 100000 374761393 mul ulong add y 100000 668265263
+  h = xor h shr h 13
+  h = mul h 1274126177
+  h = xor h shr h 16
+  ret and h 65535
+end
+
+fn distress_off coord long seed ulong amp long to long
+  c1 = div coord 14
+  f1 = rem coord 14
+  if lt f1 0
+    f1 = add f1 14
+    c1 = sub c1 1
+  end
+  h0 = long and hash2 c1 1 seed 255
+  h1 = long and hash2 add c1 1 1 seed 255
+  v1 = div add mul h0 sub 14 f1 mul h1 f1 14
+  h2 = long and hash2 div coord 5 7 xor seed 197 255
+  comb = div add mul v1 3 h2 4
+  ret div mul sub comb 128 amp 128
+end
+
+fn set_pen r long g long b long a long to void
+  put pen 0 r
+  put pen 1 g
+  put pen 2 b
+  put pen 3 a
+end
+
+fn set_shear sy long sdx long to void
+  put pen 4 sy
+  put pen 5 sdx
+end
+
+fn reset_clip to void
+  put pen 6 long 0
+  put pen 7 long 0
+  put pen 8 long 1920
+  put pen 9 long 1080
+end
+
+fn set_clip x0 long y0 long x1 long y1 long to void
+  put pen 6 x0
+  put pen 7 y0
+  put pen 8 x1
+  put pen 9 y1
+end
+
+fn clear_fb r uchar g uchar b uchar to void
+  i = ulong 0
+  while lt i FB_BYTES bound 6300000
+    put fb i r
+    put fb add i 1 g
+    put fb add i 2 b
+    i = add i 3
+  end
+end
+
+fn dim_fb mul_n ulong to void
+  i = ulong 0
+  while lt i FB_BYTES bound 6300000
+    v = shr mul ulong get fb i mul_n 8
+    put fb i uchar v
+    i = add i 1
+  end
+end
+
+fn blend_px x long y long r long g long b long a long to void
+  if or lt x 0 ge x 1920
+    ret
+  end
+  if or lt y 0 ge y 1080
+    ret
+  end
+  if le a 0
+    ret
+  end
+  off = mul add mul ulong y W ulong x 3
+  if ge a 255
+    put fb off uchar and r 255
+    put fb add off 1 uchar and g 255
+    put fb add off 2 uchar and b 255
+    ret
+  end
+  ia = sub 255 a
+  nr = div add mul long get fb off ia mul r a 255
+  put fb off uchar and nr 255
+  ng = div add mul long get fb add off 1 ia mul g a 255
+  put fb add off 1 uchar and ng 255
+  nb = div add mul long get fb add off 2 ia mul b a 255
+  put fb add off 2 uchar and nb 255
+end
+
+fn blend_px_pen x long y long a long to void
+  blend_px x y get pen 0 get pen 1 get pen 2 a
+end
+
+fn add_px_pen x long y long a long to void
+  if or lt x 0 ge x 1920
+    ret
+  end
+  if or lt y 0 ge y 1080
+    ret
+  end
+  if le a 0
+    ret
+  end
+  off = mul add mul ulong y W ulong x 3
+  nr = add long get fb off div mul get pen 0 a 255
+  if gt nr 255
+    nr = 255
+  end
+  put fb off uchar nr
+  ng = add long get fb add off 1 div mul get pen 1 a 255
+  if gt ng 255
+    ng = 255
+  end
+  put fb add off 1 uchar ng
+  nb = add long get fb add off 2 div mul get pen 2 a 255
+  if gt nb 255
+    nb = 255
+  end
+  put fb add off 2 uchar nb
+end
+
+fn fill_rect_opaque x0 long y0 long x1 long y1 long to void
+  ru = uchar and get pen 0 255
+  gu = uchar and get pen 1 255
+  bu = uchar and get pen 2 255
+  cnt = sub x1 x0
+  y = y0
+  while lt y y1 bound 1088
+    off = mul add mul ulong y W ulong x0 3
+    k = long 0
+    while lt k cnt bound 1928
+      put fb off ru
+      put fb add off 1 gu
+      put fb add off 2 bu
+      off = add off 3
+      k = add k 1
+    end
+    y = add y 1
+  end
+end
+
+fn fill_rect x0 long y0 long w long h long to void
+  x1 = add x0 w
+  y1 = add y0 h
+  if lt x0 0
+    x0 = 0
+  end
+  if lt y0 0
+    y0 = 0
+  end
+  if gt x1 1920
+    x1 = 1920
+  end
+  if gt y1 1080
+    y1 = 1080
+  end
+  if or ge x0 x1 ge y0 y1
+    ret
+  end
+  a = get pen 3
+  if ge a 255
+    fill_rect_opaque x0 y0 x1 y1
+    ret
+  end
+  y = y0
+  while lt y y1 bound 1088
+    x = x0
+    while lt x x1 bound 1928
+      blend_px_pen x y a
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn stroke_rect x long y long w long h long th long to void
+  fill_rect x y w th
+  fill_rect x sub add y h th w th
+  fill_rect x y th h
+  fill_rect sub add x w th y th h
+end
+
+fn add_radial_glow cx long cy long rad long str_a long to void
+  if le rad 0
+    ret
+  end
+  x0 = sub cx rad
+  x1 = add cx rad
+  y0 = sub cy rad
+  y1 = add cy rad
+  if lt x0 0
+    x0 = 0
+  end
+  if lt y0 0
+    y0 = 0
+  end
+  if gt x1 1920
+    x1 = 1920
+  end
+  if gt y1 1080
+    y1 = 1080
+  end
+  put g_tmp 0 cx
+  put g_tmp 1 cy
+  put g_tmp 2 mul rad rad
+  put g_tmp 3 str_a
+  put g_tmp 4 x0
+  put g_tmp 5 x1
+  y = y0
+  while lt y y1 bound 1088
+    dy = sub y get g_tmp 1
+    dy2 = mul dy dy
+    r2 = get g_tmp 2
+    x = get g_tmp 4
+    while lt x get g_tmp 5 bound 1928
+      dx = sub x get g_tmp 0
+      d2 = add mul dx dx dy2
+      if lt d2 r2
+        q = div mul sub r2 d2 256 r2
+        q2 = shr mul q q 8
+        a = shr mul q2 get g_tmp 3 8
+        if gt a 0
+          add_px_pen x y a
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn fill_distressed_banner y0 long y1 long seed ulong to void
+  ru = uchar and get pen 0 255
+  gu = uchar and get pen 1 255
+  bu = uchar and get pen 2 255
+  x = long 0
+  while lt x 1920 bound 1928
+    ty = add y0 distress_off x seed 7
+    by = add y1 distress_off x xor seed 911 7
+    if lt ty 0
+      ty = 0
+    end
+    if gt by 1080
+      by = 1080
+    end
+    if gt ty 0
+      blend_px_pen x sub ty 1 110
+    end
+    if lt by 1080
+      blend_px_pen x by 110
+    end
+    y = ty
+    while lt y by bound 1088
+      off = mul add mul ulong y W ulong x 3
+      put fb off ru
+      put fb add off 1 gu
+      put fb add off 2 bu
+      y = add y 1
+    end
+    x = add x 1
+  end
+end
+
+fn fill_distressed_sq cx long cy long hs long seed ulong to void
+  if le hs 1
+    ret
+  end
+  amp = div hs 36
+  if lt amp 2
+    amp = 2
+  end
+  if gt amp 6
+    amp = 6
+  end
+  pad = add hs add amp 2
+  x0 = sub cx pad
+  x1 = add cx pad
+  y0 = sub cy pad
+  y1 = add cy pad
+  if lt x0 0
+    x0 = 0
+  end
+  if lt y0 0
+    y0 = 0
+  end
+  if gt x1 1920
+    x1 = 1920
+  end
+  if gt y1 1080
+    y1 = 1080
+  end
+  put g_tmp 0 cx
+  put g_tmp 1 cy
+  put g_tmp 2 hs
+  put g_tmp 3 amp
+  put g_tmp 4 x0
+  put g_tmp 5 x1
+  y = y0
+  while lt y y1 bound 1088
+    lx = add sub get g_tmp 0 get g_tmp 2 distress_off y seed get g_tmp 3
+    rx = add add get g_tmp 0 get g_tmp 2 distress_off y xor seed 313 get g_tmp 3
+    x = get g_tmp 4
+    while lt x get g_tmp 5 bound 1928
+      if and ge x lx lt x rx
+        ty = add sub get g_tmp 1 get g_tmp 2 distress_off x xor seed 577 get g_tmp 3
+        by = add add get g_tmp 1 get g_tmp 2 distress_off x xor seed 821 get g_tmp 3
+        if and ge y ty lt y by
+          blend_px_pen x y 255
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn draw_halftone_cell x0 long y0 long sz long seed ulong to void
+  if le sz 2
+    ret
+  end
+  a = get pen 3
+  y = long 0
+  while lt y sz bound 128
+    x = long 0
+    while lt x sz bound 128
+      on = false
+      if or eq x 0 eq y 0
+        on = true
+      end
+      if or eq x sub sz 1 eq y sub sz 1
+        on = true
+      end
+      if not on
+        h = hash2 div x 2 div y 2 seed
+        if lt and h 255 152
+          on = true
+        end
+      end
+      if on
+        blend_px_pen add x0 x add y0 y a
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn draw_aa_disc cx f64 cy f64 rad f64 to void
+  x0 = long sub cx add rad 2.0
+  x1 = long add cx add rad 2.0
+  y0 = long sub cy add rad 2.0
+  y1 = long add cy add rad 2.0
+  if lt x0 0
+    x0 = 0
+  end
+  if lt y0 0
+    y0 = 0
+  end
+  if gt x1 1920
+    x1 = 1920
+  end
+  if gt y1 1080
+    y1 = 1080
+  end
+  put g_tmp 0 x0
+  put g_tmp 1 x1
+  put g_ftmp 0 cx
+  put g_ftmp 1 cy
+  put g_ftmp 2 rad
+  y = y0
+  while lt y y1 bound 1088
+    dy = sub add f64 y 0.5 get g_ftmp 1
+    dy2 = mul dy dy
+    x = get g_tmp 0
+    while lt x get g_tmp 1 bound 1928
+      dx = sub add f64 x 0.5 get g_ftmp 0
+      d = fsqrt add mul dx dx dy2
+      r_f = get g_ftmp 2
+      if lt d add r_f 1.0
+        cov = clamp01 sub add r_f 0.5 d
+        a = long mul f64 get pen 3 cov
+        if gt a 0
+          blend_px_pen x y a
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn draw_aa_line x0 f64 y0 f64 x1 f64 y1 f64 hw f64 to void
+  vx = sub x1 x0
+  vy = sub y1 y0
+  l2 = add mul vx vx mul vy vy
+  if lt l2 0.0001
+    draw_aa_disc x0 y0 hw
+    ret
+  end
+  put g_ftmp 0 x0
+  put g_ftmp 1 y0
+  put g_ftmp 2 vx
+  put g_ftmp 3 vy
+  put g_ftmp 4 l2
+  put g_ftmp 5 hw
+  pad = add hw 2.0
+  bx0 = long sub fmin x0 x1 pad
+  bx1 = long add fmax x0 x1 pad
+  by0 = long sub fmin y0 y1 pad
+  by1 = long add fmax y0 y1 pad
+  if lt bx0 0
+    bx0 = 0
+  end
+  if lt by0 0
+    by0 = 0
+  end
+  if gt bx1 1920
+    bx1 = 1920
+  end
+  if gt by1 1080
+    by1 = 1080
+  end
+  put g_tmp 0 bx0
+  put g_tmp 1 bx1
+  y = by0
+  while lt y by1 bound 1088
+    py = sub add f64 y 0.5 get g_ftmp 1
+    x = get g_tmp 0
+    while lt x get g_tmp 1 bound 1928
+      px = sub add f64 x 0.5 get g_ftmp 0
+      dot = add mul px get g_ftmp 2 mul py get g_ftmp 3
+      t = clamp01 div dot get g_ftmp 4
+      dx = sub px mul t get g_ftmp 2
+      dy = sub py mul t get g_ftmp 3
+      d = fsqrt add mul dx dx mul dy dy
+      hw_f = get g_ftmp 5
+      if lt d add hw_f 1.0
+        cov = clamp01 sub add hw_f 0.5 d
+        a = long mul f64 get pen 3 cov
+        if gt a 0
+          blend_px_pen x y a
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn draw_bezier_curve x0 f64 y0 f64 x3 f64 y3 f64 prog f64 to void
+  if le prog 0.001
+    ret
+  end
+  put g_ftmp 10 x0
+  put g_ftmp 11 y0
+  put g_ftmp 12 add x0 mul 0.52 sub x3 x0
+  put g_ftmp 13 sub x3 mul 0.52 sub x3 x0
+  put g_ftmp 14 x3
+  put g_ftmp 15 y3
+  px = x0
+  py = y0
+  i = ulong 1
+  while le i 36 bound 40
+    t = mul prog div f64 i 36.0
+    u = sub 1.0 t
+    c0 = mul u mul u u
+    c1 = mul 3.0 mul mul u u t
+    c2 = mul 3.0 mul u mul t t
+    c3 = mul t mul t t
+    nx = add mul c0 get g_ftmp 10 add mul c1 get g_ftmp 12 add mul c2 get g_ftmp 13 mul c3 get g_ftmp 14
+    ny = add mul add c0 c1 get g_ftmp 11 mul add c2 c3 get g_ftmp 15
+    draw_aa_line px py nx ny 2.2
+    px = nx
+    py = ny
+    i = add i 1
+  end
+end
+
+note Compute clockwise normalized angle in [0, 1) from 12 o'clock for vector (dx, dy)
+fn cw_angle_frac dx f64 dy f64 to f64
+  ax = fabs dx
+  ay = fabs dy
+  mn = fmin ax ay
+  mx = fmax ax ay
+  z = div mn add mx 0.000001
+  z2 = mul z z
+  atv = mul z add 0.999866 mul z2 add -0.3302995 mul z2 0.180141
+  if gt ay ax
+    atv = sub 1.5707963267948966 atv
+  end
+  ang_r = atv
+  if lt dx 0.0
+    ang_r = sub PI ang_r
+  end
+  if lt dy 0.0
+    ang_r = neg ang_r
+  end
+  cw = add ang_r 1.5707963267948966
+  if lt cw 0.0
+    cw = add cw TAU
+  end
+  ret div cw TAU
+end
+
+fn draw_dial_ring cx f64 cy f64 prog f64 done bool is_cyan bool to void
+  put g_ftmp 10 cx
+  put g_ftmp 11 cy
+  put g_ftmp 12 prog
+  bx0 = long sub cx 182.0
+  bx1 = long add cx 182.0
+  by0 = long sub cy 182.0
+  by1 = long add cy 182.0
+  put g_tmp 10 bx0
+  put g_tmp 11 bx1
+  if is_cyan
+    set_pen 0 229 255 215
+  else
+    set_pen 201 48 62 215
+  end
+  y = by0
+  while lt y by1 bound 400
+    dy = sub add f64 y 0.5 get g_ftmp 11
+    dy2 = mul dy dy
+    x = get g_tmp 10
+    while lt x get g_tmp 11 bound 400
+      dx = sub add f64 x 0.5 get g_ftmp 10
+      d2 = add mul dx dx dy2
+      if and ge d2 21904.0 le d2 31684.0
+        nf = cw_angle_frac dx dy
+        h = and hash2 div x 3 div y 3 771 255
+        if le nf get g_ftmp 12
+          if or done lt h 178
+            blend_px_pen x y 215
+          else
+            blend_px_pen x y 95
+          end
+        else
+          if lt h 75
+            blend_px x y 36 44 52 135
+          end
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+fn draw_ttft_dial cx f64 cy f64 prog f64 done bool is_cyan bool to void
+  i = ulong 0
+  while lt i 48 bound 64
+    ang = add -1.5707963267948966 mul div f64 i 48.0 TAU
+    ca = fcos ang
+    sa = fsin ang
+    if le div f64 i 48.0 prog
+      if is_cyan
+        set_pen 0 229 255 255
+      else
+        set_pen 201 48 62 245
+      end
+    else
+      set_pen 42 50 58 210
+    end
+    draw_aa_line add cx mul 192.0 ca add cy mul 192.0 sa add cx mul 230.0 ca add cy mul 230.0 sa 4.2
+    i = add i 1
+  end
+
+  draw_dial_ring cx cy prog done is_cyan
+
+  nang = add -1.5707963267948966 mul prog TAU
+  nc = fcos nang
+  ns = fsin nang
+  set_pen 244 248 251 255
+  draw_aa_line add cx mul 132.0 nc add cy mul 132.0 ns add cx mul 188.0 nc add cy mul 188.0 ns 2.4
+end
+
+note Project 3D sphere point (lat, lon) to screen using g_ftmp 10..15 (cx, cy, rad, cp, sp) -> g_ftmp 16..18 (sx, sy, zr)
+fn project_sphere lat f64 lon f64 to void
+  cla = fcos lat
+  sla = fsin lat
+  rad = get g_ftmp 12
+  x3 = mul rad mul cla fcos lon
+  y3 = mul rad sla
+  z3 = mul rad mul cla fsin lon
+  cp = get g_ftmp 13
+  sp = get g_ftmp 14
+  yr = sub mul y3 cp mul z3 sp
+  zr = add mul y3 sp mul z3 cp
+  sc = div 1350.0 sub 1280.0 zr
+  put g_ftmp 16 add get g_ftmp 10 mul x3 sc
+  put g_ftmp 17 add get g_ftmp 11 mul yr sc
+  put g_ftmp 18 zr
+end
+
+fn draw_wireframe_globe cx f64 cy f64 rad f64 yaw f64 to void
+  put g_ftmp 10 cx
+  put g_ftmp 11 cy
+  put g_ftmp 12 rad
+  put g_ftmp 13 fcos 0.36
+  put g_ftmp 14 fsin 0.36
+
+  mi = ulong 0
+  while lt mi 14 bound 20
+    lon = add yaw mul div f64 mi 14.0 TAU
+    si = ulong 0
+    px = f64 0.0
+    py = f64 0.0
+    pz = f64 0.0
+    while le si 26 bound 32
+      lat = sub mul div f64 si 26.0 PI 1.5707963267948966
+      project_sphere lat lon
+      sx = get g_ftmp 16
+      sy = get g_ftmp 17
+      zr = get g_ftmp 18
+      if gt si 0
+        br = clamp01 div add mul 0.5 add pz zr rad mul 2.0 rad
+        set_pen 0 210 240 add 45 long mul br 165.0
+        draw_aa_line px py sx sy 1.25
+      end
+      px = sx
+      py = sy
+      pz = zr
+      si = add si 1
+    end
+    mi = add mi 1
+  end
+
+  li = ulong 1
+  while lt li 10 bound 16
+    lat = sub mul div f64 li 10.0 PI 1.5707963267948966
+    si = ulong 0
+    px = f64 0.0
+    py = f64 0.0
+    pz = f64 0.0
+    while le si 36 bound 40
+      lon = add yaw mul div f64 si 36.0 TAU
+      project_sphere lat lon
+      sx = get g_ftmp 16
+      sy = get g_ftmp 17
+      zr = get g_ftmp 18
+      if gt si 0
+        br = clamp01 div add mul 0.5 add pz zr rad mul 2.0 rad
+        set_pen 0 210 240 add 40 long mul br 160.0
+        draw_aa_line px py sx sy 1.25
+      end
+      px = sx
+      py = sy
+      pz = zr
+      si = add si 1
+    end
+    li = add li 1
+  end
+end
+
+note Evaluate normalized SDF of bold unmistakable Omega emblem at (nx, ny)
+fn omega_sdf nx f64 ny f64 to f64
+  ax = fabs nx
+  ady = add ny 0.09
+  ad = fsqrt add mul ax ax mul ady ady
+  d_ring = sub fabs sub ad 0.665 0.195
+  if gt ny 0.36
+    d_gap = sub add 0.23 mul sub ny 0.36 0.18 ax
+    if gt d_gap d_ring
+      d_ring = d_gap
+    end
+  end
+  if gt ny 0.88
+    d_bot = sub ny 0.88
+    if gt d_bot d_ring
+      d_ring = d_bot
+    end
+  end
+  d_foot = fmax sub fabs sub ax 0.58 0.36 sub fabs sub ny 0.73 0.15
+  d_pil = fmax sub fabs sub ax 0.34 0.13 sub fabs sub ny 0.52 0.22
+  ret fmin d_ring fmin d_foot d_pil
+end
+
+fn draw_omega_emblem cx f64 cy f64 rad f64 distressed bool to void
+  pad = mul rad 1.18
+  x0 = long sub cx pad
+  x1 = long add cx pad
+  y0 = long sub cy pad
+  y1 = long add cy pad
+  if lt x0 0
+    x0 = 0
+  end
+  if lt y0 0
+    y0 = 0
+  end
+  if gt x1 1920
+    x1 = 1920
+  end
+  if gt y1 1080
+    y1 = 1080
+  end
+  put g_tmp 0 x0
+  put g_tmp 1 x1
+  put g_ftmp 0 cx
+  put g_ftmp 1 cy
+  put g_ftmp 2 rad
+  put g_ftmp 3 div 1.0 rad
+  y = y0
+  while lt y y1 bound 1088
+    ny0 = mul sub add f64 y 0.5 get g_ftmp 1 get g_ftmp 3
+    x = get g_tmp 0
+    while lt x get g_tmp 1 bound 1928
+      nx = mul sub add f64 x 0.5 get g_ftmp 0 get g_ftmp 3
+      ny = ny0
+      if distressed
+        nx = add nx mul f64 distress_off y 401 3 0.0085
+        ny = add ny mul f64 distress_off x 619 3 0.0085
+      end
+      px_d = mul omega_sdf nx ny get g_ftmp 2
+      if lt px_d 1.2
+        a = long mul f64 get pen 3 clamp01 sub 0.6 px_d
+        if gt a 0
+          blend_px_pen x y a
+        end
+      end
+      x = add x 1
+    end
+    y = add y 1
+  end
+end

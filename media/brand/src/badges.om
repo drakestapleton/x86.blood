@@ -1,0 +1,73 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note Six badges at twice display size, one per 48 pixel row of a 1920x288 sheet.
+
+text l0 "license"
+text v0 "MIT"
+text l1 "compiler"
+text v1 "Omega 2.1.7"
+text l2 "CPU"
+text v2 "x86-64"
+text l3 "language"
+text v3 "Blood"
+text l4 "checks"
+text v4 "match NumPy"
+text l5 "binary"
+text v5 "51 KB"
+
+global widths ulong 6
+
+note tone: 0 green, 1 red, 2 Omega blue.
+fn badge y long lab view uchar * val view uchar * tone long to void
+  sb_clear
+  sb_str lab
+  wl = add long measure_sbuf F_MONO_TERMB 28
+  sb_clear
+  sb_str val
+  wv = add long measure_sbuf F_MONO_TERMB 28
+  set_pen 22 26 32 255
+  fill_rect 0 y wl 44
+  set_pen 168 255 0 255
+  if eq tone 1
+    set_pen 222 6 26 255
+  end
+  if eq tone 2
+    set_pen 46 155 255 255
+  end
+  fill_rect wl y wv 44
+  set_pen 244 248 251 255
+  draw_text F_MONO_TERMB lab 14 add y 30 0
+  set_pen 6 8 11 255
+  if eq tone 1
+    set_pen 255 255 255 255
+  end
+  draw_text F_MONO_TERMB val add wl 14 add y 30 0
+  note The badge width, marked in the last column of its row for the packer.
+  put widths ulong div y 48 ulong add wl wv
+end
+
+fn main to int
+  init_all_fonts
+  reset_clip
+  set_shear 0 0
+  clear_fb BG_R BG_G BG_B
+  badge 0 view l0 view v0 1
+  badge 48 view l1 view v1 2
+  badge 96 view l2 view v2 1
+  badge 144 view l3 view v3 0
+  badge 192 view l4 view v4 2
+  badge 240 view l5 view v5 1
+  emit 1920 288
+  for i ulong 6
+    sb_clear
+    sb_u64 get widths i
+    sb_byte uchar 10
+    n = get sbuf_n 0
+    for j ulong n
+      put outrow j get sbuf j
+    end
+    k = write 2 outrow 0 n
+  end
+  ret 0
+end

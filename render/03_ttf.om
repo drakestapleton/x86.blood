@@ -1,0 +1,940 @@
+note Module 03: Pure-Omega TrueType (.ttf) Parser, 8x Supersampled Analytic Scanline Rasterizer,
+note Distressed Display Edge Processor, and UTF-8 Anti-Aliased Text Renderer
+note Register-lean modular functions (each <= 10 live registers inside loops).
+
+fn be_u16 off ulong to ulong
+  b0 = ulong get ttf_buf off
+  b1 = ulong get ttf_buf add off 1
+  ret or shl b0 8 b1
+end
+
+fn be_i16 off ulong to long
+  u = be_u16 off
+  v = long u
+  if ge u 32768
+    v = sub v 65536
+  end
+  ret v
+end
+
+fn be_u32 off ulong to ulong
+  b0 = ulong get ttf_buf off
+  b1 = ulong get ttf_buf add off 1
+  b2 = ulong get ttf_buf add off 2
+  b3 = ulong get ttf_buf add off 3
+  ret or or shl b0 24 shl b1 16 or shl b2 8 b3
+end
+
+fn ttf_load_file path view uchar * to bool
+  fd = fopen path 0 len path O_RDONLY 0
+  if lt fd 0
+    ret false
+  end
+  tot = ulong 0
+  while lt tot 1048576 bound 2048
+    k = read int fd ttf_buf tot sub 1048576 tot
+    if le k 0
+      break
+    end
+    tot = add tot ulong k
+  end
+  cl = fclose int fd
+  if lt tot 64
+    ret false
+  end
+  put ttf_tbl 11 tot
+  i = ulong 0
+  while lt i 11 bound 16
+    put ttf_tbl i ulong 0
+    i = add i 1
+  end
+
+  ntab = be_u16 4
+  i = ulong 0
+  while lt i ntab bound 64
+    eo = add 12 mul i 16
+    if ge add eo 16 tot
+      break
+    end
+    tag = be_u32 eo
+    toff = be_u32 add eo 8
+    if eq tag 0x68656164
+      put ttf_tbl 0 toff
+    end
+    if eq tag 0x6d617870
+      put ttf_tbl 1 toff
+    end
+    if eq tag 0x6c6f6361
+      put ttf_tbl 2 toff
+    end
+    if eq tag 0x676c7966
+      put ttf_tbl 3 toff
+    end
+    if eq tag 0x636d6170
+      put ttf_tbl 4 toff
+    end
+    if eq tag 0x68686561
+      put ttf_tbl 5 toff
+    end
+    if eq tag 0x686d7478
+      put ttf_tbl 6 toff
+    end
+    i = add i 1
+  end
+
+  h_off = get ttf_tbl 0
+  hh_off = get ttf_tbl 5
+  cm_off = get ttf_tbl 4
+  if or eq h_off 0 eq get ttf_tbl 3 0
+    ret false
+  end
+  put ttf_tbl 7 be_u16 add h_off 18
+  put ttf_tbl 8 be_u16 add h_off 50
+  put ttf_tbl 9 be_u16 add hh_off 34
+
+  nsub = be_u16 add cm_off 2
+  best = ulong 0
+  i = ulong 0
+  while lt i nsub bound 32
+    ro = add add cm_off 4 mul i 8
+    pid = be_u16 ro
+    eid = be_u16 add ro 2
+    sub_off = add cm_off be_u32 add ro 4
+    if eq be_u16 sub_off 4
+      if and eq pid 3 eq eid 1
+        best = sub_off
+        break
+      end
+      if eq best 0
+        best = sub_off
+      end
+    end
+    i = add i 1
+  end
+  put ttf_tbl 10 best
+  ret ne best 0
+end
+
+fn ttf_gid cp ulong to ulong
+  cm = get ttf_tbl 10
+  if eq cm 0
+    ret ulong 0
+  end
+  seg_x2 = be_u16 add cm 6
+  seg_n = shr seg_x2 1
+  end_b = add cm 14
+  st_b = add add end_b seg_x2 2
+  dl_b = add st_b seg_x2
+  ro_b = add dl_b seg_x2
+
+  i = ulong 0
+  while lt i seg_n bound 1024
+    i2 = shl i 1
+    if le cp be_u16 add end_b i2
+      sc = be_u16 add st_b i2
+      if lt cp sc
+        ret ulong 0
+      end
+      ro = be_u16 add ro_b i2
+      if eq ro 0
+        ret and add cp be_u16 add dl_b i2 65535
+      end
+      gid = be_u16 add add add ro_b i2 ro shl sub cp sc 1
+      if eq gid 0
+        ret ulong 0
+      end
+      ret and add gid be_u16 add dl_b i2 65535
+    end
+    i = add i 1
+  end
+  ret ulong 0
+end
+
+fn ttf_advance gid ulong to ulong
+  nh = get ttf_tbl 9
+  hm = get ttf_tbl 6
+  if lt gid nh
+    ret be_u16 add hm mul gid 4
+  end
+  ret be_u16 add hm mul sub nh 1 4
+end
+
+fn ttf_glyf_span gid ulong to ulong
+  loca = get ttf_tbl 2
+  o0 = ulong 0
+  o1 = ulong 0
+  if eq get ttf_tbl 8 0
+    o0 = mul be_u16 add loca mul gid 2 2
+    o1 = mul be_u16 add loca mul add gid 1 2 2
+  else
+    o0 = be_u32 add loca mul gid 4
+    o1 = be_u32 add loca mul add gid 1 4
+  end
+  if eq o0 o1
+    ret ulong 0
+  end
+  ret add get ttf_tbl 3 o0
+end
+
+fn push_edge x0 f64 y0 f64 x1 f64 y1 f64 to void
+  ne_v = ulong get pt_st 2
+  if ge ne_v 8190
+    ret
+  end
+  if lt fabs sub y1 y0 0.00001
+    ret
+  end
+  put ed_x0 ne_v x0
+  put ed_y0 ne_v y0
+  put ed_x1 ne_v x1
+  put ed_y1 ne_v y1
+  put pt_st 2 long add ne_v 1
+end
+
+fn push_quad x0 f64 y0 f64 cx f64 cy f64 x1 f64 y1 f64 to void
+  put g_ftmp 20 x0
+  put g_ftmp 21 y0
+  put g_ftmp 22 cx
+  put g_ftmp 23 cy
+  put g_ftmp 24 x1
+  put g_ftmp 25 y1
+  px = x0
+  py = y0
+  k = ulong 1
+  while le k 6 bound 8
+    t = div f64 k 6.0
+    u = sub 1.0 t
+    c0 = mul u u
+    c1 = mul 2.0 mul u t
+    c2 = mul t t
+    nx = add mul c0 get g_ftmp 20 add mul c1 get g_ftmp 22 mul c2 get g_ftmp 24
+    ny = add mul c0 get g_ftmp 21 add mul c1 get g_ftmp 23 mul c2 get g_ftmp 25
+    push_edge px py nx ny
+    px = nx
+    py = ny
+    k = add k 1
+  end
+end
+
+note Emit flattened edges for one unpacked contour [cstart .. cend]
+fn emit_contour cstart ulong cend ulong to void
+  clen = add sub cend cstart 1
+  if lt clen 2
+    ret
+  end
+  f0 = and ulong get pt_on cstart 1
+  flast = and ulong get pt_on cend 1
+  sx0 = f64 0.0
+  sy0 = f64 0.0
+  idx0 = ulong 0
+  if ne f0 0
+    sx0 = get pt_x cstart
+    sy0 = get pt_y cstart
+    idx0 = 1
+  else
+    if ne flast 0
+      sx0 = get pt_x cend
+      sy0 = get pt_y cend
+      idx0 = 0
+    else
+      sx0 = mul 0.5 add get pt_x cstart get pt_x cend
+      sy0 = mul 0.5 add get pt_y cstart get pt_y cend
+      idx0 = 0
+    end
+  end
+  put g_ftmp 16 sx0
+  put g_ftmp 17 sy0
+  cur_x = sx0
+  cur_y = sy0
+  have_off = false
+  off_x = f64 0.0
+  off_y = f64 0.0
+  step = ulong 0
+  while lt step clen bound 2048
+    k = add cstart rem add idx0 step clen
+    kx = get pt_x k
+    ky = get pt_y k
+    if ne and ulong get pt_on k 1 0
+      if have_off
+        push_quad cur_x cur_y off_x off_y kx ky
+        have_off = false
+      else
+        push_edge cur_x cur_y kx ky
+      end
+      cur_x = kx
+      cur_y = ky
+    else
+      if have_off
+        mx = mul 0.5 add off_x kx
+        my = mul 0.5 add off_y ky
+        push_quad cur_x cur_y off_x off_y mx my
+        cur_x = mx
+        cur_y = my
+      end
+      off_x = kx
+      off_y = ky
+      have_off = true
+    end
+    step = add step 1
+  end
+  if have_off
+    push_quad cur_x cur_y off_x off_y get g_ftmp 16 get g_ftmp 17
+  else
+    push_edge cur_x cur_y get g_ftmp 16 get g_ftmp 17
+  end
+end
+
+fn decode_simple g_off ulong sx f64 sy f64 ox f64 oy f64 to void
+  nc = be_i16 g_off
+  if le nc 0
+    ret
+  end
+  ncu = ulong nc
+  if gt ncu 250
+    ret
+  end
+  put g_ftmp 0 sx
+  put g_ftmp 1 sy
+  put g_ftmp 2 ox
+  put g_ftmp 3 oy
+  p = add g_off 10
+  ci = ulong 0
+  while lt ci ncu bound 256
+    put c_end ci be_u16 p
+    p = add p 2
+    ci = add ci 1
+  end
+  npts = add get c_end sub ncu 1 1
+  if gt npts 2000
+    ret
+  end
+  p = add add p 2 be_u16 p
+
+  note Flags
+  pi = ulong 0
+  while lt pi npts bound 2048
+    fl = get ttf_buf p
+    p = add p 1
+    put pt_on pi fl
+    pi = add pi 1
+    if ne and ulong fl 8 0
+      rep = ulong get ttf_buf p
+      p = add p 1
+      ri = ulong 0
+      while and lt ri rep lt pi npts bound 256
+        put pt_on pi fl
+        pi = add pi 1
+        ri = add ri 1
+      end
+    end
+  end
+
+  note X deltas
+  cx_i = long 0
+  pi = ulong 0
+  while lt pi npts bound 2048
+    fl = ulong get pt_on pi
+    if ne and fl 2 0
+      dx = long get ttf_buf p
+      p = add p 1
+      if eq and fl 16 0
+        dx = neg dx
+      end
+      cx_i = add cx_i dx
+    else
+      if eq and fl 16 0
+        cx_i = add cx_i be_i16 p
+        p = add p 2
+      end
+    end
+    put pt_x pi mul add f64 cx_i get g_ftmp 2 get g_ftmp 0
+    pi = add pi 1
+  end
+
+  note Y deltas (screen Y down)
+  cy_i = long 0
+  pi = ulong 0
+  while lt pi npts bound 2048
+    fl = ulong get pt_on pi
+    if ne and fl 4 0
+      dy = long get ttf_buf p
+      p = add p 1
+      if eq and fl 32 0
+        dy = neg dy
+      end
+      cy_i = add cy_i dy
+    else
+      if eq and fl 32 0
+        cy_i = add cy_i be_i16 p
+        p = add p 2
+      end
+    end
+    put pt_y pi mul neg add f64 cy_i get g_ftmp 3 get g_ftmp 1
+    pi = add pi 1
+  end
+
+  cstart = ulong 0
+  ci = ulong 0
+  while lt ci ncu bound 256
+    cend = get c_end ci
+    emit_contour cstart cend
+    cstart = add cend 1
+    ci = add ci 1
+  end
+end
+
+fn decode_glyph gid ulong sx f64 sy f64 to void
+  put pt_st 2 long 0
+  g_off = ttf_glyf_span gid
+  if eq g_off 0
+    ret
+  end
+  if gt be_i16 g_off 0
+    decode_simple g_off sx sy 0.0 0.0
+    ret
+  end
+  p = add g_off 10
+  more = true
+  while more bound 32
+    flags = be_u16 p
+    sub_gid = be_u16 add p 2
+    p = add p 4
+    dx = f64 0.0
+    dy = f64 0.0
+    if ne and flags 1 0
+      if ne and flags 2 0
+        dx = f64 be_i16 p
+        dy = f64 be_i16 add p 2
+      end
+      p = add p 4
+    else
+      if ne and flags 2 0
+        b0 = long get ttf_buf p
+        if ge b0 128
+          b0 = sub b0 256
+        end
+        b1 = long get ttf_buf add p 1
+        if ge b1 128
+          b1 = sub b1 256
+        end
+        dx = f64 b0
+        dy = f64 b1
+      end
+      p = add p 2
+    end
+    if ne and flags 8 0
+      p = add p 2
+    else
+      if ne and flags 64 0
+        p = add p 4
+      else
+        if ne and flags 128 0
+          p = add p 8
+        end
+      end
+    end
+    sub_off = ttf_glyf_span sub_gid
+    if ne sub_off 0
+      decode_simple sub_off sx sy dx dy
+    end
+    more = ne and flags 32 0
+  end
+end
+
+fn sample_tmp fx f64 fy f64 bw ulong bh ulong to f64
+  if or lt fx 0.0 lt fy 0.0
+    ret 0.0
+  end
+  ix = long fx
+  iy = long fy
+  if or ge add ix 1 long bw ge add iy 1 long bh
+    ret 0.0
+  end
+  tx = sub fx f64 ix
+  ty = sub fy f64 iy
+  o00 = add mul ulong iy bw ulong ix
+  v00 = f64 get tmp_bmp o00
+  v10 = f64 get tmp_bmp add o00 1
+  v01 = f64 get tmp_bmp add o00 bw
+  v11 = f64 get tmp_bmp add add o00 bw 1
+  top = add v00 mul tx sub v10 v00
+  bot = add v01 mul tx sub v11 v01
+  ret add top mul ty sub bot top
+end
+
+note Rasterize one sub-scanline at sy_f into row_cov[0..bw-1]
+fn scan_subline sy_f f64 ix0 long bw ulong to void
+  ne_v = ulong get pt_st 2
+  nx = ulong 0
+  ei = ulong 0
+  while lt ei ne_v bound 8192
+    ey0 = get ed_y0 ei
+    ey1 = get ed_y1 ei
+    dir = long 0
+    if and le ey0 sy_f gt ey1 sy_f
+      dir = 1
+    else
+      if and le ey1 sy_f gt ey0 sy_f
+        dir = -1
+      end
+    end
+    if and ne dir 0 lt nx 250
+      ex0 = get ed_x0 ei
+      cx = add ex0 mul div sub sy_f ey0 sub ey1 ey0 sub get ed_x1 ei ex0
+      put xing_x nx cx
+      put xing_d nx dir
+      nx = add nx 1
+    end
+    ei = add ei 1
+  end
+
+  si = ulong 1
+  while lt si nx bound 256
+    kx = get xing_x si
+    kd = get xing_d si
+    sj = si
+    while gt sj 0 bound 256
+      pr = sub sj 1
+      if le get xing_x pr kx
+        break
+      end
+      put xing_x sj get xing_x pr
+      put xing_d sj get xing_d pr
+      sj = pr
+    end
+    put xing_x sj kx
+    put xing_d sj kd
+    si = add si 1
+  end
+
+  wind = long 0
+  si = ulong 0
+  while lt add si 1 nx bound 256
+    wind = add wind get xing_d si
+    if ne wind 0
+      xa = sub get xing_x si f64 ix0
+      xb = sub get xing_x add si 1 f64 ix0
+      if lt xa 0.0
+        xa = 0.0
+      end
+      if gt xb f64 bw
+        xb = f64 bw
+      end
+      if gt xb xa
+        p0 = ulong xa
+        p1 = ulong xb
+        if ge p1 bw
+          p1 = sub bw 1
+        end
+        px = p0
+        while le px p1 bound 512
+          ov_r = fmin xb f64 add px 1
+          ov_l = fmax xa f64 px
+          if gt ov_r ov_l
+            put row_cov px add get row_cov px ulong mul sub ov_r ov_l 32.0
+          end
+          px = add px 1
+        end
+      end
+    end
+    si = add si 1
+  end
+end
+
+fn rasterize_edges_to_tmp ix0 long iy0 long bw ulong bh ulong to void
+  py = ulong 0
+  while lt py bh bound 512
+    x_cl = ulong 0
+    while lt x_cl bw bound 512
+      put row_cov x_cl ulong 0
+      x_cl = add x_cl 1
+    end
+    sub_i = ulong 0
+    while lt sub_i 8 bound 8
+      sy_f = add f64 add iy0 long py div add f64 sub_i 0.5 8.0
+      scan_subline sy_f ix0 bw
+      sub_i = add sub_i 1
+    end
+    row_off = mul py bw
+    px = ulong 0
+    while lt px bw bound 512
+      v = get row_cov px
+      if gt v 255
+        v = 255
+      end
+      put tmp_bmp add row_off px uchar v
+      px = add px 1
+    end
+    py = add py 1
+  end
+end
+
+fn copy_distressed_to_atlas apos ulong bw ulong bh ulong seed ulong amp ulong to void
+  amp_f = f64 amp
+  py = ulong 0
+  while lt py bh bound 512
+    dx_row = mul f64 distress_off long py seed 100 0.01
+    px = ulong 0
+    while lt px bw bound 512
+      dy_col = mul f64 distress_off long px xor seed 503 100 0.01
+      grit = sub mul f64 and hash2 long px long py seed 255 0.007843 1.0
+      sx_f = add f64 px mul amp_f add mul 0.72 dx_row mul 0.28 grit
+      sy_f = add f64 py mul amp_f add mul 0.65 dy_col mul 0.35 grit
+      cv = mul sub sample_tmp sx_f sy_f bw bh 88.0 3.0
+      if lt cv 0.0
+        cv = 0.0
+      end
+      if gt cv 255.0
+        cv = 255.0
+      end
+      put atlas add apos add mul py bw px uchar ulong cv
+      px = add px 1
+    end
+    py = add py 1
+  end
+end
+
+fn rasterize_slot style ulong slot ulong gid ulong sx f64 sy f64 distressed ulong to void
+  gidx = add mul style GLYPHS_PER_STYLE slot
+  put gl_adv gidx ulong add mul f64 ttf_advance gid sx 0.5
+  put gl_w gidx ulong 0
+  put gl_h gidx ulong 0
+  put gl_ox gidx long 0
+  put gl_oy gidx long 0
+  put gl_off gidx ulong 0
+
+  decode_glyph gid sx sy
+  ne_v = ulong get pt_st 2
+  if eq ne_v 0
+    ret
+  end
+
+  mnx = f64 100000.0
+  mny = f64 100000.0
+  mxx = f64 -100000.0
+  mxy = f64 -100000.0
+  i = ulong 0
+  while lt i ne_v bound 8192
+    mnx = fmin mnx fmin get ed_x0 i get ed_x1 i
+    mxx = fmax mxx fmax get ed_x0 i get ed_x1 i
+    mny = fmin mny fmin get ed_y0 i get ed_y1 i
+    mxy = fmax mxy fmax get ed_y0 i get ed_y1 i
+    i = add i 1
+  end
+
+  pad = long 2
+  if gt distressed 0
+    pad = add long distressed 3
+  end
+  ix0 = sub long mnx pad
+  iy0 = sub long mny pad
+  bw = ulong sub add long mxx add pad 2 ix0
+  bh = ulong sub add long mxy add pad 2 iy0
+  if or eq bw 0 or eq bh 0 or gt bw 500 gt bh 500
+    ret
+  end
+  bsz = mul bw bh
+  if gt bsz 262144
+    ret
+  end
+
+  rasterize_edges_to_tmp ix0 iy0 bw bh
+
+  apos = get atlas_pos 0
+  if ge add apos bsz 14680064
+    ret
+  end
+  put gl_off gidx apos
+  put gl_w gidx bw
+  put gl_h gidx bh
+  put gl_ox gidx ix0
+  put gl_oy gidx iy0
+  put atlas_pos 0 add apos bsz
+
+  if eq distressed 0
+    k = ulong 0
+    while lt k bsz bound 262144
+      put atlas add apos k get tmp_bmp k
+      k = add k 1
+    end
+    ret
+  end
+  copy_distressed_to_atlas apos bw bh add mul slot 131 mul style 997 distressed
+end
+
+fn bake_style_set style ulong px_h f64 h_scale f64 distressed ulong full_ascii bool to void
+  sy = div px_h f64 get ttf_tbl 7
+  sx = mul sy h_scale
+  put st_cap style ulong px_h
+
+  c = ulong 32
+  while le c 126 bound 128
+    do_it = full_ascii
+    if not do_it
+      if or eq c 32 or eq c 43 or eq c 45 or eq c 46 eq c 47
+        do_it = true
+      end
+      if and ge c 48 le c 58
+        do_it = true
+      end
+      if and ge c 65 le c 90
+        do_it = true
+      end
+      if and ge c 97 le c 122
+        do_it = true
+      end
+    end
+    if do_it
+      rasterize_slot style sub c 32 ttf_gid c sx sy distressed
+    end
+    c = add c 1
+  end
+
+  rasterize_slot style 95 ttf_gid 0x00b7 sx sy distressed
+  rasterize_slot style 96 ttf_gid 0x00d7 sx sy distressed
+  rasterize_slot style 97 ttf_gid 0x2192 sx sy distressed
+  rasterize_slot style 98 ttf_gid 0x03a9 sx sy distressed
+end
+
+fn init_all_fonts to void
+  put atlas_pos 0 ulong 0
+
+  ok = ttf_load_file view fp_lato
+  if not ok
+    ok = ttf_load_file view fp_dejavu_b
+  end
+  if ok
+    bake_style_set F_SLAM_XL 340.0 0.56 4 false
+    bake_style_set F_SLAM_LG 156.0 0.64 2 false
+    bake_style_set F_NUM_MD 98.0 0.78 0 false
+  end
+
+  ok2 = ttf_load_file view fp_mono_b
+  if ok2
+    bake_style_set F_MONO_HDR 34.0 1.0 0 true
+    bake_style_set F_MONO_TERMB 22.0 1.0 0 true
+  end
+
+  ok3 = ttf_load_file view fp_mono_r
+  if ok3
+    bake_style_set F_MONO_UI 24.0 1.0 0 true
+    bake_style_set F_MONO_TERM 20.0 1.0 0 true
+  end
+end
+
+fn sb_clear to void
+  put sbuf_n 0 ulong 0
+end
+
+fn sb_byte b uchar to void
+  n = get sbuf_n 0
+  if ge n 508
+    ret
+  end
+  put sbuf n b
+  put sbuf_n 0 add n 1
+end
+
+fn sb_str s view uchar * to void
+  n = len s
+  i = ulong 0
+  while lt i n bound 512
+    sb_byte get s i
+    i = add i 1
+  end
+end
+
+fn sb_mslot slot ulong to void
+  n = get m_slen slot
+  base = mul slot 128
+  i = ulong 0
+  while lt i n bound 128
+    sb_byte get m_str add base i
+    i = add i 1
+  end
+end
+
+fn sb_u64 v ulong to void
+  dig = new uchar 24 0
+  if eq v 0
+    sb_byte uchar 48
+    ret
+  end
+  n = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put dig n uchar add rem x 10 48
+    x = div x 10
+    n = add n 1
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    sb_byte get dig n
+  end
+end
+
+fn sb_u64_commas v ulong to void
+  dig = new uchar 24 0
+  if eq v 0
+    sb_byte uchar 48
+    ret
+  end
+  n = ulong 0
+  x = v
+  while gt x 0 bound 24
+    put dig n uchar add rem x 10 48
+    x = div x 10
+    n = add n 1
+  end
+  while gt n 0 bound 24
+    n = sub n 1
+    sb_byte get dig n
+    if and gt n 0 eq rem n 3 0
+      sb_byte uchar 44
+    end
+  end
+end
+
+fn sb_fixed1 v10 ulong to void
+  sb_u64 div v10 10
+  sb_byte uchar 46
+  sb_u64 rem v10 10
+end
+
+fn sb_fixed2 v100 ulong to void
+  sb_u64 div v100 100
+  sb_byte uchar 46
+  f = rem v100 100
+  sb_byte uchar add div f 10 48
+  sb_byte uchar add rem f 10 48
+end
+
+note Format millisecond integer ms as "<ms> ms" when < 1000, or "<S.CC> s" when >= 1000
+fn sb_ms_or_sec ms ulong to void
+  if ge ms 1000
+    cs = div add ms 5 10
+    sb_fixed2 cs
+    sb_str view tx_sec
+  else
+    sb_u64 ms
+    sb_str view tx_ms
+  end
+end
+
+fn next_slot pos ulong n ulong to ulong
+  b0 = ulong get sbuf pos
+  if lt b0 128
+    put sbuf_n 1 add pos 1
+    if and ge b0 32 le b0 126
+      ret sub b0 32
+    end
+    ret ulong 0
+  end
+  if and ge b0 192 lt b0 224
+    if lt add pos 1 n
+      b1 = ulong get sbuf add pos 1
+      put sbuf_n 1 add pos 2
+      if and eq b0 0xc2 eq b1 0xb7
+        ret ulong 95
+      end
+      if and eq b0 0xc3 eq b1 0x97
+        ret ulong 96
+      end
+      if and eq b0 0xce eq b1 0xa9
+        ret ulong 98
+      end
+      ret ulong 0
+    end
+  end
+  if and ge b0 224 lt b0 240
+    if lt add pos 2 n
+      b1 = ulong get sbuf add pos 1
+      b2 = ulong get sbuf add pos 2
+      put sbuf_n 1 add pos 3
+      if and eq b0 0xe2 and eq b1 0x86 eq b2 0x92
+        ret ulong 97
+      end
+      ret ulong 0
+    end
+  end
+  put sbuf_n 1 add pos 1
+  ret ulong 0
+end
+
+fn measure_sbuf style ulong to long
+  n = get sbuf_n 0
+  pos = ulong 0
+  tot = long 0
+  while lt pos n bound 512
+    sl = next_slot pos n
+    pos = get sbuf_n 1
+    tot = add tot long get gl_adv add mul style GLYPHS_PER_STYLE sl
+  end
+  ret tot
+end
+
+fn blit_glyph style ulong slot ulong bx long by long to void
+  gidx = add mul style GLYPHS_PER_STYLE slot
+  bw = get gl_w gidx
+  bh = get gl_h gidx
+  if or eq bw 0 eq bh 0
+    ret
+  end
+  apos = get gl_off gidx
+  gx0 = add bx get gl_ox gidx
+  gy0 = add by get gl_oy gidx
+  py = ulong 0
+  while lt py bh bound 512
+    dy = add gy0 long py
+    if and ge dy get pen 7 lt dy get pen 9
+      sh = long 0
+      if and ge get pen 4 0 ge dy get pen 4
+        sh = get pen 5
+      end
+      row_a = add apos mul py bw
+      px = ulong 0
+      while lt px bw bound 512
+        ga = long get atlas add row_a px
+        if gt ga 0
+          dx = add add gx0 long px sh
+          if and ge dx get pen 6 lt dx get pen 8
+            pa = get pen 3
+            if lt pa 255
+              ga = div mul ga pa 255
+            end
+            if gt ga 0
+              blend_px_pen dx dy ga
+            end
+          end
+        end
+        px = add px 1
+      end
+    end
+    py = add py 1
+  end
+end
+
+fn draw_sbuf style ulong x long baseline_y long align ulong to void
+  bx = x
+  if eq align 1
+    bx = sub x div measure_sbuf style 2
+  else
+    if eq align 2
+      bx = sub x measure_sbuf style
+    end
+  end
+  n = get sbuf_n 0
+  pos = ulong 0
+  while lt pos n bound 512
+    sl = next_slot pos n
+    pos = get sbuf_n 1
+    blit_glyph style sl bx baseline_y
+    bx = add bx long get gl_adv add mul style GLYPHS_PER_STYLE sl
+  end
+end
+
+fn draw_text style ulong s view uchar * x long y long align ulong to void
+  sb_clear
+  sb_str s
+  draw_sbuf style x y align
+end

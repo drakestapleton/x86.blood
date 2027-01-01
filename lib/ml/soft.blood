@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+// Atlas at the direction of Drake Stapleton
+// Softmax, cross-entropy and the activation functions of neural networks, arranged to stay finite for large inputs.
+namespace mlsoft
+
+/// 1 / (1 + e^-x).
+pub fn sigmoid(x: f64) -> f64 {
+  if x >= 0.0 { return 1.0 / (1.0 + corefmath.exp(0.0 - x)) }
+  let e = corefmath.exp(x)
+  e / (1.0 + e)
+}
+
+/// ln(1 + e^x).
+pub fn softplus(x: f64) -> f64 {
+  let a = corefmath.abs(x)
+  let e = corefmath.exp(0.0 - a)
+  // The second term restores the digits of e that rounding 1 + e drops.
+  let w = 1.0 + e
+  let small = corefmath.ln(w) - ((w - 1.0) - e) / w
+  if x > 0.0 { x + small } else { small }
+}
+
+pub fn tanh(x: f64) -> f64 {
+  let a = corefmath.abs(x)
+  if a > 22.0 { return if x > 0.0 { 1.0 } else { -1.0 } }
+  if a < 0.01 {
+    let z = x * x
+    return x * (1.0 - z * (0.3333333333333333 - z * (0.13333333333333333 - z * 0.05396825396825397)))
+  }
+  let e = corefmath.exp(-2.0 * a)
+  let y = (1.0 - e) / (1.0 + e)
+  if x < 0.0 { 0.0 - y } else { y }
+}
+
+pub fn relu(x: f64) -> f64 { if x > 0.0 { x } else { 0.0 } }
+
+/// x * sigmoid(x), also called swish.
+pub fn silu(x: f64) -> f64 { x * sigmoid(x) }
+
+/// The tanh form of the Gaussian error linear unit.
+pub fn gelu(x: f64) -> f64 { 0.5 * x * (1.0 + tanh(0.7978845608028654 * (x + 0.044715 * x * x * x))) }
+
+priv fn filled(v: Vec<f64>) fails { mlmat.MlBad } { if v.len() == 0u64 { fail mlmat.MlBad { message: "the list is empty" } } }
+
+/// ln of the sum of e^v[i].
+pub fn log_sum_exp(v: Vec<f64>) -> f64 fails { mlmat.MlBad } {
+  filled(v)?
+  let top = v[0u64]
+  for x in v { if x > top { top = x } }
+  let s: f64 = 0.0
+  for x in v { s += corefmath.exp(x - top) }
+  top + corefmath.ln(s)
+}
+
+pub fn log_softmax(v: Vec<f64>) -> Vec<f64> fails { mlmat.MlBad } {
+  let z = log_sum_exp(v)?
+  [x - z for x in v]
+}
+
+/// Positive weights that sum to 1, in the ratio e^v[i].
+pub fn softmax(v: Vec<f64>) -> Vec<f64> fails { mlmat.MlBad } {
+  filled(v)?
+  let top = v[0u64]
+  for x in v { if x > top { top = x } }
+  let o = [corefmath.exp(x - top) for x in v]
+  let s: f64 = 0.0
+  for x in o { s += x }
+  for i in 0u64..o.len() { o[i] = o[i] / s }
+  o
+}
+
+/// Cross-entropy of one sample from its raw scores, with `smooth` of the target weight spread over all classes.
+pub fn cross_entropy(scores: Vec<f64>, target: u64, smooth: f64) -> f64 fails { mlmat.MlBad } {
+  if target >= scores.len() { fail mlmat.MlBad { message: "class $target is outside 0..${scores.len()}" } }
+  if !(smooth >= 0.0 && smooth <= 1.0) { fail mlmat.MlBad { message: "smoothing must be in 0..=1" } }
+  let l = log_softmax(scores)?
+  let all: f64 = 0.0
+  for x in l { all += x }
+  0.0 - (1.0 - smooth) * l[target] - smooth * all / scores.len().to_f64()
+}
+
+/// Gradient of `cross_entropy` with respect to the scores.
+pub fn cross_entropy_slope(scores: Vec<f64>, target: u64, smooth: f64) -> Vec<f64> fails { mlmat.MlBad } {
+  let check = cross_entropy(scores, target, smooth)?
+  let g = softmax(scores)?
+  for i in 0u64..g.len() { g[i] -= smooth / g.len().to_f64() }
+  g[target] -= 1.0 - smooth
+  g
+}
+
+/// Binary cross-entropy from a raw score, with the label given as a chance in 0..=1.
+pub fn binary_cross_entropy(score: f64, label: f64) -> f64 fails { mlmat.MlBad } {
+  if !(label >= 0.0 && label <= 1.0) { fail mlmat.MlBad { message: "the label must be in 0..=1" } }
+  softplus(score) - label * score
+}
+
+/// Kullback-Leibler divergence of q from p, in nats. Infinite where q is 0 and p is above 0.
+pub fn divergence(p: Vec<f64>, q: Vec<f64>) -> f64 fails { mlmat.MlBad } {
+  if p.len() != q.len() { fail mlmat.MlBad { message: "lengths ${p.len()} and ${q.len()} differ" } }
+  let s: f64 = 0.0
+  for i in 0u64..p.len() {
+    if p[i] < 0.0 || q[i] < 0.0 { fail mlmat.MlBad { message: "chance $i is below zero" } }
+    if p[i] > 0.0 { s += if q[i] == 0.0 { corefmath.inf() } else { p[i] * corefmath.ln(p[i] / q[i]) } }
+  }
+  s
+}

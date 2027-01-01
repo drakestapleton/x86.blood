@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+// Atlas at the direction of Drake Stapleton
+// Seeded pseudo-random numbers: xoshiro256** state filled by SplitMix64.
+// The same seed always gives the same sequence. Suited to simulation, games and tests; use a system source for secrets.
+namespace corerng
+
+pub struct RngBad { pub message: str }
+pub struct CoreRng { pub a: u64, pub b: u64, pub c: u64, pub d: u64 }
+
+/// One SplitMix64 step: advances `state` and returns the mixed output.
+pub fn splitmix(mut state: u64) -> u64 {
+  state = state.wrapping_add(0x9e3779b97f4a7c15u64)
+  let z: u64 = state
+  z = (z ^ (z >> 30u64)).wrapping_mul(0xbf58476d1ce4e5b9u64)
+  z = (z ^ (z >> 27u64)).wrapping_mul(0x94d049bb133111ebu64)
+  z ^ (z >> 31u64)
+}
+
+pub fn seeded(seed: u64) -> CoreRng {
+  let s: u64 = seed
+  let a = splitmix(mut s)
+  let b = splitmix(mut s)
+  let c = splitmix(mut s)
+  let d = splitmix(mut s)
+  CoreRng { a: a, b: b, c: c, d: d }
+}
+
+priv fn rotl(x: u64, k: u64) -> u64 { (x << k) | (x >> (64u64 - k)) }
+
+/// Next 64 uniform bits.
+pub fn next(mut r: CoreRng) -> u64 {
+  let out = rotl(r.b.wrapping_mul(5u64), 7u64).wrapping_mul(9u64)
+  let t = r.b << 17u64
+  r.c = r.c ^ r.a
+  r.d = r.d ^ r.b
+  r.b = r.b ^ r.c
+  r.a = r.a ^ r.d
+  r.c = r.c ^ t
+  r.d = rotl(r.d, 45u64)
+  out
+}
+
+/// Uniform integer in 0..n, unbiased by rejection. Refuses n = 0.
+pub fn below(mut r: CoreRng, n: u64) -> u64 fails { RngBad } {
+  if n == 0u64 { fail RngBad { message: "range is empty" } }
+  let floor = (std.u64.MAX - n + 1u64) % n
+  let x = next(mut r)
+  while x < floor { x = next(mut r) }
+  x % n
+}
+
+/// Uniform integer in lo..=hi. Refuses lo > hi.
+pub fn between(mut r: CoreRng, lo: i64, hi: i64) -> i64 fails { RngBad } {
+  if lo > hi { fail RngBad { message: "low end is above high end" } }
+  let span = hi.to_u64().wrapping_sub(lo.to_u64())
+  if span == std.u64.MAX { return next(mut r).to_i64() }
+  let k = below(mut r, span + 1u64)?
+  lo.to_u64().wrapping_add(k).to_i64()
+}
+
+/// Uniform f64 in [0, 1) with 53 random bits.
+pub fn unit(mut r: CoreRng) -> f64 { (next(mut r) >> 11u64).to_f64() / 9007199254740992.0 }
+
+/// Fisher-Yates shuffle in place.
+pub fn shuffle(mut r: CoreRng, mut v: Vec<u64>) fails { RngBad } {
+  let i = v.len()
+  while i > 1u64 {
+    let j = below(mut r, i)?
+    i -= 1u64
+    let keep = v[i]
+    v[i] = v[j]
+    v[j] = keep
+  }
+}

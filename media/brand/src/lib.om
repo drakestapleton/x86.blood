@@ -1,0 +1,256 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note Shared brand drawing: the charged night, blood drips, neon arcs and RGB output.
+note Palette: drawn in red and green, written out as #E8A000 and #FFDE60. Omega blue #2E9BFF, night #06080B.
+
+global kbits uchar 65536
+text kbits_path "seed/omc/uni/uni_blood.om"
+
+fn load_bits to void
+  h0 = fopen kbits_path 0 len kbits_path 0 0
+  fd = int h0
+  have = read int fd kbits 0 len kbits
+  z = fclose int fd
+end
+
+note The 64 compiler source bits behind one mascot pixel.
+fn bits_at x long y long to long
+  n = add mul div y 9 114 div x 9
+  if lt n 0
+    n = sub 0 n
+  end
+  o = ulong mul rem div n 64 8000 8
+  w = long 0
+  for k long 8
+    w = or shl w 8 long get kbits add o ulong sub 7 k
+  end
+  ret w
+end
+
+note Paint a W by H window with the mascot shader. Mascot point (mx0, my0) lands on pixel (0, 0);
+note span is how many mascot units the window height covers. 2x2 supersampled.
+fn paint_night wd long ht long mx0 long my0 long span long f long to void
+  y = long 0
+  while lt y ht bound 1081
+    x = long 0
+    while lt x wd bound 1921
+      r = long 0
+      g = long 0
+      b = long 0
+      for sy long 2
+        for sx long 2
+          mx = add mx0 div mul add mul x 2 sx span mul ht 2
+          my = add my0 div mul add mul y 2 sy span mul ht 2
+          c = mascot mx my f bits_at mx my
+          r = add r shr c 16
+          g = add g and shr c 8 255
+          b = add b and c 255
+        end
+      end
+      off = ulong mul add mul y 1920 x 3
+      put fb off uchar div r 4
+      put fb add off 1 uchar div g 4
+      put fb add off 2 uchar div b 4
+      x = add x 1
+    end
+    y = add y 1
+  end
+end
+
+note How far down the blood hangs at x. Drips are (centre, half width, length).
+fn drip x long c long hw long ln long y long to long
+  dx = sub x c
+  if lt dx 0
+    dx = sub 0 dx
+  end
+  br = div mul hw 14 10
+  by = sub ln br
+  if lt y by
+    note The neck flares where it leaves the pool.
+    fl = long 0
+    if lt y 60
+      fl = div mul sub 60 y sub 60 y 150
+    end
+    if le dx add hw fl
+      ret dx
+    end
+  end
+  ey = sub y by
+  if le add mul dx dx mul ey ey mul br br
+    ret dx
+  end
+  ret long -1
+end
+
+fn blood_px x long y long to void
+  off = ulong mul add mul y 1920 x 3
+  r = long 214
+  g = long 4
+  b = long 24
+  if lt y 14
+    r = add 150 mul y 4
+  end
+  put fb off uchar r
+  put fb add off 1 uchar g
+  put fb add off 2 uchar b
+end
+
+fn shine_px x long y long a long to void
+  set_pen 255 140 140 a
+  blend_px_pen x y a
+end
+
+note Pool edge: a slow wave along the top.
+fn pool x long base long to long
+  p = rem x 173
+  q = sub p 86
+  w1 = div mul q q 620
+  p2 = rem add x 41 67
+  q2 = sub p2 33
+  w2 = div mul q2 q2 210
+  ret add base add w1 w2
+end
+
+fn paint_drip c long hw long ln long ht long to void
+  br = div mul hw 14 10
+  x = sub c add br 30
+  while lt x add c add br 30 bound 400
+    y = long 0
+    while lt y ln bound 1081
+      if and ge x 0 and lt x 1920 lt y ht
+        d = drip x c hw ln y
+        if ge d 0
+          blood_px x y
+        end
+      end
+      y = add y 1
+    end
+    x = add x 1
+  end
+  note A wet highlight down the left side and on the bulb.
+  hx = sub c div hw 2
+  y = long 30
+  while lt y sub ln mul br 2 bound 1081
+    shine_px hx y 150
+    shine_px add hx 1 y 110
+    y = add y 1
+  end
+  set_pen 255 190 190 190
+  draw_aa_disc f64 sub c div br 3 f64 sub ln add br div br 3 mul f64 br 0.2
+end
+
+fn paint_pool wd long base long to void
+  x = long 0
+  while lt x wd bound 1921
+    e = pool x base
+    y = long 0
+    while lt y e bound 200
+      blood_px x y
+      y = add y 1
+    end
+    x = add x 1
+  end
+end
+
+note One falling drop below a drip tip.
+fn paint_drop c long y long rad long to void
+  set_pen 214 4 24 255
+  draw_aa_disc f64 c f64 y f64 rad
+  draw_aa_line f64 c f64 sub y mul rad 3 f64 c f64 sub y rad mul f64 rad 0.35
+  set_pen 255 170 170 180
+  draw_aa_disc f64 sub c div rad 3 f64 sub y div rad 3 mul f64 rad 0.22
+end
+
+fn jag i long seed long amp long to long
+  h = and add mul add i 3 7919 mul add seed 11 2971 1048575
+  h = and mul xor h shr h 7 2531 1048575
+  ret sub rem shr h 3 add mul amp 2 1 amp
+end
+
+global blue_arc uchar 1
+
+note A neon arc from (x0,y0) to (x1,y1) with a soft glow. Green, or Omega blue when blue_arc is set.
+fn arc x0 long y0 long x1 long y1 long seed long amp long to void
+  blue = long get blue_arc 0
+  n = long 16
+  px = x0
+  py = y0
+  for i long n
+    k = add i 1
+    qx = add x0 div mul sub x1 x0 k n
+    qy = add y0 div mul sub y1 y0 k n
+    if lt k n
+      qy = add qy jag k seed amp
+    end
+    if eq blue 1
+      set_pen 46 155 255 40
+    else
+      set_pen 168 255 0 34
+    end
+    draw_aa_line f64 px f64 py f64 qx f64 qy 9.0
+    if eq blue 1
+      set_pen 46 155 255 240
+    else
+      set_pen 168 255 0 235
+    end
+    draw_aa_line f64 px f64 py f64 qx f64 qy 2.6
+    if eq blue 1
+      set_pen 196 230 255 235
+    else
+      set_pen 236 255 200 235
+    end
+    draw_aa_line f64 px f64 py f64 qx f64 qy 0.9
+    px = qx
+    py = qy
+  end
+end
+
+global outrow uchar 5760
+
+note Give the blood and the arcs this repo's color. Blue (Omega), white and grey pass through.
+fn recolor n ulong to void
+  i = ulong 0
+  while lt i n bound 1920
+    r = long get outrow i
+    g = long get outrow add i 1
+    b = long get outrow add i 2
+    if and gt r g gt r b
+      w = imin g b
+      k = sub r w
+      put outrow add i 0 uchar imin 255 add w div mul k 232 232
+      put outrow add i 1 uchar imin 255 add w div mul k 160 232
+      put outrow add i 2 uchar imin 255 add w div mul k 0 232
+    else
+      if and ge g r gt g b
+        w = imin r b
+        k = sub g w
+      put outrow add i 0 uchar imin 255 add w div mul k 255 255
+      put outrow add i 1 uchar imin 255 add w div mul k 222 255
+      put outrow add i 2 uchar imin 255 add w div mul k 96 255
+      end
+    end
+    i = add i 3
+  end
+end
+
+fn emit wd long ht long to void
+  y = long 0
+  while lt y ht bound 1081
+    base = ulong mul y 5760
+    n = ulong mul wd 3
+    for i ulong n
+      put outrow i get fb add base i
+    end
+    recolor n
+    off = ulong 0
+    while lt off n bound 100000
+      k = write 1 outrow off sub n off
+      if le k 0
+        ret
+      end
+      off = add off ulong k
+    end
+    y = add y 1
+  end
+end

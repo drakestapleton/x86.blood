@@ -1,0 +1,91 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note Animated README banner: 16 frames, 1920x680, raw RGB24 on stdout.
+
+text t_omega "x86"
+text t_blood ".blood"
+text t_tag "A transformer written in Blood, compiled by "
+text t_omg "Omega."
+text t_pure "one static binary"
+text t_plat "X86-64 LINUX"
+
+fn main to int
+  load_bits
+  init_all_fonts
+  for f long 16
+    reset_clip
+    set_shear 0 0
+    note Mascot at the left: drop tip near y=80, feet near y=640.
+    paint_night 1920 680 long 70 long 74 long 920 f
+
+    paint_pool 1920 16
+    paint_drip 58 15 268 680
+    paint_drip 130 9 120 680
+    paint_drip 520 11 190 680
+    paint_drip 610 19 132 680
+    paint_drip 735 10 96 680
+    paint_drip 905 8 70 680
+    paint_drip 1010 14 118 680
+    paint_drip 1290 9 82 680
+    paint_drip 1452 13 124 680
+    paint_drip 1640 8 72 680
+    paint_drip 1752 14 98 680
+    paint_drip 1866 12 344 680
+
+    note Falling drops.
+    k = rem add f 3 16
+    paint_drop 58 add 290 div mul mul k k 390 225 9
+    k2 = rem add f 11 16
+    paint_drop 1866 add 366 div mul mul k2 k2 300 225 8
+
+    note Wordmark.
+    set_pen 168 255 0 255
+    add_radial_glow 950 300 300 46
+    set_pen 232 8 28 255
+    add_radial_glow 1510 300 300 60
+    sb_clear
+    sb_str view t_omega
+    w_om = long measure_sbuf F_SLAM_XL
+    sb_clear
+    sb_str view t_blood
+    w_bl = long measure_sbuf F_SLAM_XL
+    tx = sub 1225 div add w_om w_bl 2
+    set_pen 6 8 11 255
+    draw_text F_SLAM_XL view t_omega add tx 9 399 0
+    draw_text F_SLAM_XL view t_blood add add tx w_om 9 399 0
+    set_pen 168 255 0 255
+    draw_text F_SLAM_XL view t_omega tx 390 0
+    set_pen 240 16 36 255
+    draw_text F_SLAM_XL view t_blood add tx w_om 390 0
+
+    note The arc under the name, re-struck every frame.
+    arc tx 470 add tx add w_om w_bl 466 mul f 5 14
+
+    note The tagline, with Omega in its blue.
+    sb_clear
+    sb_str view t_tag
+    w_tag = long measure_sbuf F_MONO_HDR
+    sb_clear
+    sb_str view t_omg
+    w_omg = long measure_sbuf F_MONO_HDR
+    qx = sub 1225 div add w_tag w_omg 2
+    set_pen 244 248 251 255
+    draw_text F_MONO_HDR view t_tag qx 544 0
+    set_pen 46 155 255 255
+    draw_text F_MONO_HDR view t_omg add qx w_tag 544 0
+
+    sb_clear
+    sb_str view t_pure
+    pw = long measure_sbuf F_MONO_HDR
+    set_pen 168 255 0 255
+    fill_rect sub 1225 add div pw 2 22 574 add pw 44 56
+    set_pen 6 8 11 255
+    draw_text F_MONO_HDR view t_pure 1225 614 1
+
+    set_pen 142 156 170 255
+    draw_text F_MONO_UI view t_plat 1225 664 1
+    emit 1920 680
+  end
+  ret 0
+end

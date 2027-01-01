@@ -1,0 +1,241 @@
+om2
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Module 01: Constants, Globals, Palette, Font Atlas, Metrics & Demo State
+note Pure Seeded OM-2 1080p60 Broadcast Frame Renderer for omega_vs_blood.mp4
+
+const W ulong 1920
+const H ulong 1080
+const FB_BYTES ulong 6220800
+const FPS ulong 60
+const TOTAL_FRAMES ulong 2280
+const NUM_WORKERS ulong 10
+
+const PI f64 3.141592653589793
+const TAU f64 6.283185307179586
+
+note Palette: Matte Black #06080B, Electric Cyan #00E5FF, Crisp White #F4F8FB, Muted Crimson #C9303E / #7A2028
+const BG_R uchar 6
+const BG_G uchar 8
+const BG_B uchar 11
+
+const CY_R uchar 0
+const CY_G uchar 229
+const CY_B uchar 255
+
+const CD_R uchar 0
+const CD_G uchar 142
+const CD_B uchar 172
+
+const WH_R uchar 244
+const WH_G uchar 248
+const WH_B uchar 251
+
+const GY_R uchar 142
+const GY_G uchar 156
+const GY_B uchar 170
+
+const CR_R uchar 201
+const CR_G uchar 48
+const CR_B uchar 62
+
+const CRD_R uchar 122
+const CRD_G uchar 32
+const CRD_B uchar 40
+
+const O_RDONLY int 0
+const O_WRONLY int 1
+const O_CREAT int 64
+const O_TRUNC int 512
+const MODE_644 int 420
+
+note Font style IDs (7 pre-baked styles in atlas)
+const F_SLAM_XL ulong 0
+const F_SLAM_LG ulong 1
+const F_NUM_MD ulong 2
+const F_MONO_HDR ulong 3
+const F_MONO_UI ulong 4
+const F_MONO_TERM ulong 5
+const F_MONO_TERMB ulong 6
+const GLYPHS_PER_STYLE ulong 104
+
+note Main 1920x1080 RGB24 framebuffer
+global fb uchar 6220800
+
+note Pre-baked grayscale anti-aliased glyph atlas (14 MiB)
+global atlas uchar 14680064
+global atlas_pos ulong 4
+
+note Glyph metadata per (style * 104 + slot), 728 used of 768
+global gl_off ulong 768
+global gl_w ulong 768
+global gl_h ulong 768
+global gl_ox long 768
+global gl_oy long 768
+global gl_adv ulong 768
+global st_cap ulong 16
+
+note TrueType font loader + outline rasterizer scratch (startup only)
+global ttf_buf uchar 1048576
+note ttf_tbl: 0=head, 1=maxp, 2=loca, 3=glyf, 4=cmap, 5=hhea, 6=hmtx, 7=upem, 8=loca_fmt, 9=num_hmtx, 10=cmap4, 11=len
+global ttf_tbl ulong 16
+global pt_x f64 2048
+global pt_y f64 2048
+global pt_on uchar 2048
+global c_end ulong 256
+note pt_st: 0=n_pts, 1=n_contours, 2=n_edges, 3=min_x, 4=min_y, 5=max_x, 6=max_y
+global pt_st long 16
+global ed_x0 f64 8192
+global ed_y0 f64 8192
+global ed_x1 f64 8192
+global ed_y1 f64 8192
+global xing_x f64 256
+global xing_d long 256
+global row_cov ulong 1024
+global tmp_bmp uchar 262144
+
+note Metrics input & parsed values
+global m_in uchar 32768
+note m_num: 0=blood_kb_100, 1=omega_kb_100, 2=attn_blood_100, 3=attn_omega_100
+note        4=ttft_blood_100, 5=ttft_omega_100, 6=toks_blood_100, 7=toks_omega_100
+note        8=demo_toks_100, 9=demo_ms_100
+note        10=size_ratio_10, 11=attn_ratio_10, 12=ttft_ratio_10, 13=toks_ratio_10
+global m_num ulong 16
+note m_str: 16 string slots x 128 bytes = 2048 bytes
+note 0=blood_kb, 1=omega_kb, 2=attn_blood_ms, 3=attn_omega_ms, 4=ttft_blood_ms, 5=ttft_omega_ms
+note 6=toks_blood, 7=toks_omega, 8=demo_toks, 9=demo_ms_step
+note 10=chip_name, 11=repo_url, 12=omega_ver, 13=data_badge
+global m_str uchar 2048
+global m_slen ulong 16
+
+note Demo capture (8 agents x 8192 bytes each = 65536 bytes)
+global d_raw uchar 65536
+global d_txt uchar 65536
+global d_len ulong 8
+note Terminal wrapped line indices (start/end per line, up to 256 lines)
+global tl_s ulong 256
+global tl_e ulong 256
+global tl_cnt ulong 4
+
+note Drawing state & dynamic string buffer
+note pen: 0=R, 1=G, 2=B, 3=alpha(0..255), 4=shear_y(-1 off), 5=shear_dx, 6=clip_x0, 7=clip_y0, 8=clip_x1, 9=clip_y1
+global pen long 16
+global g_tmp long 32
+global g_ftmp f64 32
+global sbuf uchar 512
+global sbuf_n ulong 4
+
+note Multi-worker IPC & CLI buffers
+global wrk_rd int 32
+global wrk_wr int 32
+global wrk_pid int 32
+global pfd_tmp uchar 16
+global wstat uchar 8
+global arg_tmp uchar 512
+global path_metrics uchar 512
+global path_demo uchar 512
+global path_ppm uchar 512
+global path_lens ulong 8
+note cli_cfg: 0=single_frame(-1 for stream), 1=n_workers, 2=start_frame, 3=end_frame, 4=last_static_key
+global cli_cfg long 8
+
+note System TrueType font paths (verified present on DGX Spark Linux)
+text fp_lato "/usr/share/fonts/truetype/lato/Lato-Black.ttf"
+text fp_dejavu_b "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+text fp_mono_b "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
+text fp_mono_r "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+
+note Metrics TSV keys
+text mk_blood_kb "blood_kb"
+text mk_omega_kb "omega_kb"
+text mk_attn_b "attn_blood_ms"
+text mk_attn_o "attn_omega_ms"
+text mk_ttft_b "ttft_blood_ms"
+text mk_ttft_o "ttft_omega_ms"
+text mk_comp_b "compile_blood_ms"
+text mk_comp_o "compile_omega_ms"
+text mk_toks_b "toks_blood"
+text mk_toks_o "toks_omega"
+text mk_demo_toks "demo_toks"
+text mk_demo_ms "demo_ms_step"
+text mk_chip "chip_name"
+text mk_repo "repo_url"
+text mk_ver "omega_ver"
+text mk_badge "data_badge"
+
+note Default metric strings (overridden by metrics.tsv)
+text def_blood_kb "651"
+text def_omega_kb "158"
+text def_attn_b "8.40"
+text def_attn_o "2.95"
+text def_ttft_b "4582"
+text def_ttft_o "79"
+text def_toks_b "138"
+text def_toks_o "264"
+text def_demo_toks "242"
+text def_demo_ms "33.1"
+text def_chip "Apple M2"
+text def_repo "github.com/drakestapleton/omega-compiler"
+text def_ver "Omega 2.1"
+
+note Static UI & headline strings
+text tx_we_killed "WE KILLED"
+text tx_kb " KB"
+text tx_vs_blood_as "vs blood.cpp · Apple Silicon"
+text tx_hero_sub "omega.blood · single Mach-O · pure Omega 2.1 · Metal"
+text tx_bin_size "BINARY SIZE"
+text tx_on_disk "on disk · macOS arm64"
+text tx_omega_blood "omega.blood"
+text tx_blood_cpp "blood.cpp"
+text tx_cell_10kb "1 cell = 10 KB"
+text tx_x_smaller "× SMALLER"
+text tx_x_faster "× FASTER"
+text tx_arrow " → "
+text tx_mac_dylib " · macOS arm64 · 1 dylib"
+text tx_sp_attn "SHARED-PREFIX ATTENTION"
+text tx_attn_top "8 agents × 3,072 KV · 28 layers · "
+text tx_ob_fused "omega.blood · fused Metal"
+text tx_bc_base "blood.cpp · upstream Metal"
+text tx_kv_1x "shared KV · 1× read · fused"
+text tx_kv_base "shared KV · 1× read · baseline"
+text tx_shared_kv "shared KV"
+text tx_agent_sp "agent "
+text tx_ms " ms"
+text tx_vs " vs "
+text tx_attn_sub_tail " · 8 agents × 3,072 KV · "
+text tx_attn_foot "slowed 40× · Metal compute · 100% greedy parity"
+text tx_warm_ttft "COLD COMPILE"
+text tx_ttft_top "22 .blood files → arm64 Mach-O"
+text tx_loading "building"
+text tx_first_tok "built"
+text tx_ttft_foot "1 tick = 0.10 s · real time"
+text tx_ttft_sub_tail " · same .blood source · Omega 2.1"
+text tx_sec " s"
+text tx_16_agents "16 CONCURRENT AGENTS"
+text tx_16_top "3,072 shared tokens · Llama-3.2-3B · "
+text tx_toks_unit "tok/s"
+text tx_tokens_suf " tokens"
+text tx_16_foot "1 lane = 1 agent · 1 block = 1 token · real time"
+text tx_16_sub_tail " tok/s · 16 concurrent agents · "
+text tx_seal_hdr "OFFLINE SEAL"
+text tx_seal_sub "1 dylib · 0 nm -u symbols · 408-byte seed"
+text tx_dollar "$ "
+text tx_demo_cmd "./omega_blood agents l32-3b-q4_0.gguf --demo"
+text tx_demo_mid " tok/s · 8 agents · 3,072 shared · "
+text tx_ms_step " ms/step"
+text tx_tok_live " tok · live"
+text tx_demo_bot "1 shared KV prefix · 8 agents live · pure Metal"
+text tx_omega_word "omega"
+text tx_dot_blood ".blood"
+text tx_fin_tag1 "Same .blood source. Single seeded binary."
+text tx_fin_tag2 "Pure Omega."
+text tx_fin_meta_mid " KB · Apple Silicon · Metal · "
+text tx_dot_sep " · "
+text tx_ppm_hdr "P6\n1920 1080\n255\n"
+text tx_cli_frame "--frame"
+text tx_cli_ppm "--ppm"
+text tx_cli_metrics "--metrics"
+text tx_cli_demo "--demo"
+text tx_cli_workers "--workers"
+text tx_cli_start "--start"
+text tx_cli_end "--end"

@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+// Atlas at the direction of Drake Stapleton
+// A small decoder-only transformer that runs one token at a time with a key and value cache.
+// Each layer: RMS norm, causal attention with rotary positions, RMS norm, gated SiLU feed-forward, both added to the stream.
+// The output scores reuse the token table. Matrices are stored outputs by inputs and applied as M x.
+namespace mlgpt
+
+pub struct MlGptLayer {
+  pub norm1: Vec<f64>, pub q: mlmat.MlMat, pub k: mlmat.MlMat, pub v: mlmat.MlMat, pub o: mlmat.MlMat,
+  pub norm2: Vec<f64>, pub gate: mlmat.MlMat, pub up: mlmat.MlMat, pub down: mlmat.MlMat
+}
+/// `table` has one row per token. `norm` scales the last RMS norm.
+pub struct MlGpt { pub heads: u64, pub table: mlmat.MlMat, pub layers: Vec<MlGptLayer>, pub norm: Vec<f64> }
+/// Keys and values of the tokens seen so far, one list per layer.
+pub struct MlGptCache { pub count: u64, priv keys: Vec<Vec<f64>>, priv values: Vec<Vec<f64>> }
+
+/// Builds a model with small random weights. The width must split into `heads` parts of even size.
+pub fn make(vocab: u64, width: u64, heads: u64, hidden: u64, depth: u64, mut r: corerng.CoreRng) -> MlGpt fails { mlmat.MlBad } {
+  if vocab == 0u64 || hidden == 0u64 || depth == 0u64 { fail mlmat.MlBad { message: "vocabulary, hidden size and depth must be above zero" } }
+  if heads == 0u64 || width == 0u64 || width % (2u64 * heads) != 0u64 { fail mlmat.MlBad { message: "width $width must split over $heads heads into even parts" } }
+  let s = 1.7320508075688772 / corefmath.sqrt(width.to_f64())
+  let layers: Vec<MlGptLayer> = []
+  for i in 0u64..depth {
+    layers.push(MlGptLayer {
+      norm1: Vec.filled(width, 1.0),
+      q: mlmat.random(mut r, width, width, 0.0 - s, s), k: mlmat.random(mut r, width, width, 0.0 - s, s),
+      v: mlmat.random(mut r, width, width, 0.0 - s, s), o: mlmat.random(mut r, width, width, 0.0 - s, s),
+      norm2: Vec.filled(width, 1.0),
+      gate: mlmat.random(mut r, hidden, width, 0.0 - s, s), up: mlmat.random(mut r, hidden, width, 0.0 - s, s),
+      down: mlmat.random(mut r, width, hidden, 0.0 - s, s)
+    })
+  }
+  MlGpt { heads: heads, table: mlmat.random(mut r, vocab, width, 0.0 - s, s), layers: layers, norm: Vec.filled(width, 1.0) }
+}
+
+pub fn cache(g: MlGpt) -> MlGptCache {
+  let c = MlGptCache { count: 0u64, keys: [], values: [] }
+  for i in 0u64..g.layers.len() {
+    c.keys.push([])
+    c.values.push([])
+  }
+  c
+}
+
+/// x divided by its root mean square and scaled entry by entry.
+pub fn rms_norm(x: Vec<f64>, scale: Vec<f64>) -> Vec<f64> {
+  let s: f64 = 0.0
+  for v in x { s += v * v }
+  let f = 1.0 / corefmath.sqrt(s / x.len().to_f64() + 0.000001)
+  [x[i] * f * scale[i] for i in 0u64..x.len()]
+}
+
+/// Turns the pair (2i, 2i + 1) of every head by position / 10000^(2i / head width).
+pub fn rotate(x: Vec<f64>, heads: u64, position: u64) -> Vec<f64> {
+  let d = x.len() / heads
+  let o = x.clone()
+  for i in 0u64..d / 2u64 {
+    let a = position.to_f64() * corefmath.exp(-9.210340371976182 * (2u64 * i).to_f64() / d.to_f64())
+    let c = corefmath.cos(a)
+    let s = corefmath.sin(a)
+    for h in 0u64..heads {
+      let j = h * d + 2u64 * i
+      o[j] = x[j] * c - x[j + 1u64] * s
+      o[j + 1u64] = x[j] * s + x[j + 1u64] * c
+    }
+  }
+  o
+}
+
+/// Attention of one query over the cached keys, all heads side by side.
+priv fn look(q: Vec<f64>, keys: Vec<f64>, values: Vec<f64>, heads: u64) -> Vec<f64> fails { mlmat.MlBad } {
+  let w = q.len()
+  let d = w / heads
+  let n = keys.len() / w
+  let scale = 1.0 / corefmath.sqrt(d.to_f64())
+  let o: Vec<f64> = Vec.filled(w, 0.0)
+  for h in 0u64..heads {
+    let s: Vec<f64> = Vec.filled(n, 0.0)
+    for t in 0u64..n { for j in h * d..(h + 1u64) * d { s[t] += q[j] * keys[t * w + j] * scale } }
+    let p = mlsoft.softmax(s)?
+    for t in 0u64..n { for j in h * d..(h + 1u64) * d { o[j] += p[t] * values[t * w + j] } }
+  }
+  o
+}
+
+priv fn feed(l: MlGptLayer, x: Vec<f64>) -> Vec<f64> fails { mlmat.MlBad } {
+  let a = mlmat.apply(l.gate, x)?
+  let b = mlmat.apply(l.up, x)?
+  mlmat.apply(l.down, [mlsoft.silu(a[i]) * b[i] for i in 0u64..a.len()])?
+}
+
+/// Feeds the next token and returns the scores of the one after it. Accepts up to 4096 tokens per cache.
+pub fn step(g: MlGpt, mut c: MlGptCache, token: u64) -> Vec<f64> fails { mlmat.MlBad } {
+  if token >= g.table.rows { fail mlmat.MlBad { message: "token $token is outside 0..${g.table.rows}" } }
+  if c.keys.len() != g.layers.len() { fail mlmat.MlBad { message: "the cache was made for a model of another depth" } }
+  if c.count >= 4096u64 { fail mlmat.MlBad { message: "the cache is full at 4096 tokens" } }
+  let x = mlmat.row(g.table, token)
+  for i in 0u64..g.layers.len() {
+    let a = rms_norm(x, g.layers[i].norm1)
+    let q = rotate(mlmat.apply(g.layers[i].q, a)?, g.heads, c.count)
+    let k = rotate(mlmat.apply(g.layers[i].k, a)?, g.heads, c.count)
+    let v = mlmat.apply(g.layers[i].v, a)?
+    for j in 0u64..k.len() {
+      c.keys[i].push(k[j])
+      c.values[i].push(v[j])
+    }
+    let y = mlmat.apply(g.layers[i].o, look(q, c.keys[i], c.values[i], g.heads)?)?
+    for j in 0u64..x.len() { x[j] += y[j] }
+    let z = feed(g.layers[i], rms_norm(x, g.layers[i].norm2))?
+    for j in 0u64..x.len() { x[j] += z[j] }
+  }
+  c.count += 1u64
+  mlmat.apply(g.table, rms_norm(x, g.norm))?
+}
+
+/// Scores after every token of a sequence, one row each.
+pub fn forward(g: MlGpt, tokens: Vec<u64>) -> mlmat.MlMat fails { mlmat.MlBad } {
+  let c = cache(g)
+  let o = mlmat.zeros(tokens.len(), g.table.rows)
+  for t in 0u64..tokens.len() {
+    let s = step(g, mut c, tokens[t])?
+    for j in 0u64..s.len() { o.d[t * s.len() + j] = s[j] }
+  }
+  o
+}
+
+/// Extends the prompt by n tokens, each the one with the highest score.
+pub fn write(g: MlGpt, prompt: Vec<u64>, n: u64) -> Vec<u64> fails { mlmat.MlBad } {
+  if prompt.len() == 0u64 { fail mlmat.MlBad { message: "the prompt needs at least one token" } }
+  let c = cache(g)
+  let o = prompt.clone()
+  if n == 0u64 { return o }
+  for t in 0u64..prompt.len() + n - 1u64 {
+    let s = step(g, mut c, o[t])?
+    if t + 1u64 == o.len() {
+      let b: u64 = 0
+      for j in 1u64..s.len() { if s[j] > s[b] { b = j } }
+      o.push(b)
+    }
+  }
+  o
+}

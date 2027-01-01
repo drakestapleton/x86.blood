@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+// Atlas at the direction of Drake Stapleton
+// deps: lib/core/fmath.blood lib/core/rng.blood lib/ml/mat.blood lib/ml/soft.blood lib/ml/gpt.blood
+namespace mlgptcheck
+
+struct T { pub n: u64, pub bad: u64 }
+fn p(s: str) needs { std.sys.Stdio } { let _ = try { std.sys.Stdio.write_out("$s\n")? } catch { _ => () } }
+fn ok(mut t: T, name: str, c: bool) needs { std.sys.Stdio } {
+  t.n += 1u64
+  if !c {
+    t.bad += 1u64
+    p("FAIL $name")
+  }
+}
+fn near(a: f64, b: f64, tol: f64) -> bool { corefmath.abs(a - b) <= tol }
+/// Prints name|rows|cols|values for the outside check.
+fn show(name: str, m: mlmat.MlMat) needs { std.sys.Stdio } {
+  let s: str = ""
+  for x in m.d { s.push("$x ") }
+  p("$name|${m.rows}|${m.cols}|$s")
+}
+fn list(name: str, v: Vec<f64>) needs { std.sys.Stdio } {
+  let s: str = ""
+  for x in v { s.push("$x ") }
+  p("$name|1|${v.len()}|$s")
+}
+fn body(mut t: T) needs { std.sys.Stdio } fails { mlmat.MlBad } {
+  let n = mlgpt.rms_norm([3.0, -3.0, 3.0, 3.0], [1.0, 1.0, 1.0, 2.0])
+  ok(mut t, "RMS norm", near(n[0u64], 1.0, 1.0e-6) && near(n[1u64], -1.0, 1.0e-6) && near(n[3u64], 2.0, 1.0e-6))
+  let x: Vec<f64> = [1.0, 2.0, 3.0, 4.0]
+  ok(mut t, "position 0 leaves the vector as it is", mlgpt.rotate(x, 1u64, 0u64)[3u64] == 4.0)
+  let a = mlgpt.rotate(x, 2u64, 7u64)
+  let b = mlgpt.rotate([0.5, -1.0, 2.0, 1.0], 2u64, 9u64)
+  let c = mlgpt.rotate(x, 2u64, 107u64)
+  let d = mlgpt.rotate([0.5, -1.0, 2.0, 1.0], 2u64, 109u64)
+  ok(mut t, "rotary products depend on the distance only", near(mlmat.dot(a, b)?, mlmat.dot(c, d)?, 1.0e-12) && near(mlmat.norm(a), mlmat.norm(x), 1.0e-14))
+  let r = corerng.seeded(31u64)
+  let g = mlgpt.make(23u64, 16u64, 4u64, 24u64, 3u64, mut r)?
+  for i in 0u64..3u64 {
+    let s1 = mlmat.random(mut r, 1u64, 16u64, 0.5, 1.5)
+    let s2 = mlmat.random(mut r, 1u64, 16u64, 0.5, 1.5)
+    for j in 0u64..16u64 {
+      g.layers[i].norm1[j] = s1.d[j]
+      g.layers[i].norm2[j] = s2.d[j]
+    }
+    list("norm1", g.layers[i].norm1)
+    list("norm2", g.layers[i].norm2)
+    show("q", g.layers[i].q)
+    show("k", g.layers[i].k)
+    show("v", g.layers[i].v)
+    show("o", g.layers[i].o)
+    show("gate", g.layers[i].gate)
+    show("up", g.layers[i].up)
+    show("down", g.layers[i].down)
+  }
+  ok(mut t, "layers hold their own weights", g.layers[0u64].norm1[0u64] != g.layers[1u64].norm1[0u64] && g.norm[0u64] == 1.0)
+  show("table", g.table)
+  let tokens: Vec<u64> = [(i * 7u64 + i * i) % 23u64 for i in 0u64..12u64]
+  let s = mlgpt.forward(g, tokens)?
+  list("tokens", [v.to_f64() for v in tokens])
+  show("scores", s)
+  let other = tokens.clone()
+  other[11u64] = (other[11u64] + 1u64) % 23u64
+  let u = mlgpt.forward(g, other)?
+  let early: f64 = 0.0
+  let late: f64 = 0.0
+  for i in 0u64..12u64 { for j in 0u64..23u64 {
+    let e = corefmath.abs(s.at(i, j) - u.at(i, j))
+    if i < 11u64 { early += e } else { late += e }
+  } }
+  ok(mut t, "a later token changes only later scores", early == 0.0 && late > 0.01)
+  let w = mlgpt.write(g, [3u64, 1u64, 4u64], 9u64)?
+  ok(mut t, "writing keeps the prompt", w.len() == 12u64 && w[0u64] == 3u64 && w[2u64] == 4u64)
+  ok(mut t, "writing zero tokens returns the prompt", mlgpt.write(g, [3u64], 0u64)?.len() == 1u64)
+  list("written", [v.to_f64() for v in w])
+  ok(mut t, "refuses token 23 of 23", try { let z = mlgpt.forward(g, [23u64])?; false } catch { mlmat.MlBad { message } => message == "token 23 is outside 0..23" })
+  ok(mut t, "refuses width 16 over 3 heads", try { let z = mlgpt.make(5u64, 16u64, 3u64, 8u64, 1u64, mut r)?; false } catch { mlmat.MlBad { message } => true })
+  ok(mut t, "refuses an empty prompt", try { let z = mlgpt.write(g, [], 3u64)?; false } catch { mlmat.MlBad { message } => true })
+  let small = mlgpt.make(5u64, 4u64, 1u64, 8u64, 1u64, mut r)?
+  let own = mlgpt.cache(small)
+  ok(mut t, "refuses a cache of another depth", try { let z = mlgpt.step(g, mut own, 1u64)?; false } catch { mlmat.MlBad { message } => true })
+}
+
+fn run() -> u8 needs { std.sys.Stdio } {
+  let t = T { n: 0u64, bad: 0u64 }
+  try { body(mut t)? } catch { mlmat.MlBad { message } => { ok(mut t, "unexpected refusal: $message", false) } }
+  if t.bad > 0u64 { return 1u8 }
+  p("PASS mlgpt ${t.n}")
+  0u8
+}
+
+pub fn main() -> u8 { provide { std.sys.Host } { run() } }

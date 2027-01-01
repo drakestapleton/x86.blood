@@ -1,0 +1,7 @@
+x86.blood
+Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+License: MIT (see LICENSE).
+
+lib/, checks/ and verify/ come from Drake Stapleton's Blood library, under the
+same license. render/ and media/brand/src/ draw this page's art in Omega. They
+come from CUDA.blood by the same author, under the same license.

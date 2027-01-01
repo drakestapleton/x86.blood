@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+// Atlas at the direction of Drake Stapleton
+// Dense f64 matrices stored row by row, with the products and norms the other ml modules build on.
+// Every ml module reports bad input with mlmat.MlBad.
+namespace mlmat
+
+pub struct MlBad { pub message: str }
+pub struct MlMat { pub rows: u64, pub cols: u64, pub d: Vec<f64> }
+
+pub fn zeros(rows: u64, cols: u64) -> MlMat { MlMat { rows: rows, cols: cols, d: Vec.filled(rows * cols, 0.0) } }
+
+pub fn eye(n: u64) -> MlMat {
+  let m = zeros(n, n)
+  for i in 0u64..n { m.d[i * n + i] = 1.0 }
+  m
+}
+
+/// Matrix from rows * cols values given row by row.
+pub fn of(rows: u64, cols: u64, values: Vec<f64>) -> MlMat fails { MlBad } {
+  if rows * cols != values.len() { fail MlBad { message: "$rows by $cols needs ${rows * cols} values, got ${values.len()}" } }
+  MlMat { rows: rows, cols: cols, d: values.clone() }
+}
+
+pub fn MlMat.at(m: MlMat, i: u64, j: u64) -> f64 { m.d[i * m.cols + j] }
+pub fn MlMat.set(mut m: MlMat, i: u64, j: u64, x: f64) { m.d[i * m.cols + j] = x }
+
+pub fn row(m: MlMat, i: u64) -> Vec<f64> { [m.d[i * m.cols + j] for j in 0u64..m.cols] }
+pub fn col(m: MlMat, j: u64) -> Vec<f64> { [m.d[i * m.cols + j] for i in 0u64..m.rows] }
+
+pub fn transpose(m: MlMat) -> MlMat {
+  let o = zeros(m.cols, m.rows)
+  for i in 0u64..m.rows { for j in 0u64..m.cols { o.d[j * m.rows + i] = m.d[i * m.cols + j] } }
+  o
+}
+
+priv fn alike(a: MlMat, b: MlMat) fails { MlBad } {
+  if a.rows != b.rows || a.cols != b.cols { fail MlBad { message: "shapes ${a.rows}x${a.cols} and ${b.rows}x${b.cols} differ" } }
+}
+
+/// a + s * b.
+pub fn plus(a: MlMat, b: MlMat, s: f64) -> MlMat fails { MlBad } {
+  alike(a, b)?
+  MlMat { rows: a.rows, cols: a.cols, d: [a.d[i] + s * b.d[i] for i in 0u64..a.d.len()] }
+}
+
+pub fn add(a: MlMat, b: MlMat) -> MlMat fails { MlBad } { plus(a, b, 1.0)? }
+pub fn sub(a: MlMat, b: MlMat) -> MlMat fails { MlBad } { plus(a, b, -1.0)? }
+
+/// Entry by entry product.
+pub fn hadamard(a: MlMat, b: MlMat) -> MlMat fails { MlBad } {
+  alike(a, b)?
+  MlMat { rows: a.rows, cols: a.cols, d: [a.d[i] * b.d[i] for i in 0u64..a.d.len()] }
+}
+
+pub fn scale(a: MlMat, s: f64) -> MlMat { MlMat { rows: a.rows, cols: a.cols, d: [x * s for x in a.d] } }
+
+/// Matrix product, walking both inputs row by row.
+pub fn mul(a: MlMat, b: MlMat) -> MlMat fails { MlBad } {
+  if a.cols != b.rows { fail MlBad { message: "cannot multiply ${a.rows}x${a.cols} by ${b.rows}x${b.cols}" } }
+  let o = zeros(a.rows, b.cols)
+  for i in 0u64..a.rows {
+    for k in 0u64..a.cols {
+      let f = a.d[i * a.cols + k]
+      for j in 0u64..b.cols { o.d[i * b.cols + j] += f * b.d[k * b.cols + j] }
+    }
+  }
+  o
+}
+
+/// Matrix times column vector.
+pub fn apply(a: MlMat, x: Vec<f64>) -> Vec<f64> fails { MlBad } {
+  if a.cols != x.len() { fail MlBad { message: "a ${a.rows}x${a.cols} matrix needs ${a.cols} values, got ${x.len()}" } }
+  let o: Vec<f64> = Vec.filled(a.rows, 0.0)
+  for i in 0u64..a.rows {
+    let s: f64 = 0.0
+    for j in 0u64..a.cols { s += a.d[i * a.cols + j] * x[j] }
+    o[i] = s
+  }
+  o
+}
+
+pub fn dot(x: Vec<f64>, y: Vec<f64>) -> f64 fails { MlBad } {
+  if x.len() != y.len() { fail MlBad { message: "lengths ${x.len()} and ${y.len()} differ" } }
+  let s: f64 = 0.0
+  for i in 0u64..x.len() { s += x[i] * y[i] }
+  s
+}
+
+/// Column vector x times row vector y.
+pub fn outer(x: Vec<f64>, y: Vec<f64>) -> MlMat {
+  let o = zeros(x.len(), y.len())
+  for i in 0u64..x.len() { for j in 0u64..y.len() { o.d[i * y.len() + j] = x[i] * y[j] } }
+  o
+}
+
+/// Square root of the sum of squares, scaled by the largest entry so large values stay finite.
+pub fn norm(v: Vec<f64>) -> f64 {
+  let big: f64 = 0.0
+  for x in v {
+    let a = corefmath.abs(x)
+    if a > big { big = a }
+  }
+  if big == 0.0 { return 0.0 }
+  let s: f64 = 0.0
+  for x in v { s += (x / big) * (x / big) }
+  big * corefmath.sqrt(s)
+}
+
+/// Largest absolute entry.
+pub fn peak(m: MlMat) -> f64 {
+  let big: f64 = 0.0
+  for x in m.d {
+    let a = corefmath.abs(x)
+    if a > big { big = a }
+  }
+  big
+}
+
+pub fn trace(m: MlMat) -> f64 fails { MlBad } {
+  if m.rows != m.cols { fail MlBad { message: "the trace needs a square matrix" } }
+  let s: f64 = 0.0
+  for i in 0u64..m.rows { s += m.d[i * m.cols + i] }
+  s
+}
+
+/// Rows picked by index, in the order given.
+pub fn pick(m: MlMat, which: Vec<u64>) -> MlMat fails { MlBad } {
+  let o = zeros(which.len(), m.cols)
+  for k in 0u64..which.len() {
+    if which[k] >= m.rows { fail MlBad { message: "row ${which[k]} is outside 0..${m.rows}" } }
+    for j in 0u64..m.cols { o.d[k * m.cols + j] = m.d[which[k] * m.cols + j] }
+  }
+  o
+}
+
+/// Matrix of values drawn evenly from lo..hi.
+pub fn random(mut r: corerng.CoreRng, rows: u64, cols: u64, lo: f64, hi: f64) -> MlMat {
+  let m = zeros(rows, cols)
+  for i in 0u64..rows * cols { m.d[i] = lo + (hi - lo) * corerng.unit(mut r) }
+  m
+}
+
+/// Standard normal value by the Box-Muller formula.
+pub fn normal(mut r: corerng.CoreRng) -> f64 {
+  let u = 1.0 - corerng.unit(mut r)
+  let v = corerng.unit(mut r)
+  corefmath.sqrt(-2.0 * corefmath.ln(u)) * corefmath.cos(6.283185307179586 * v)
+}

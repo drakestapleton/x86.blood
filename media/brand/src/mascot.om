@@ -1,0 +1,341 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note The Blood drop, lit from inside by the Omega core: blood red glass, a blue Omega charge.
+note One call draws one pixel of a 1024x1024 frame.
+note x, y: pixel. f: frame number. w: the 64 compiler bits behind this pixel. Returns 0xRRGGBB.
+fn iabs a long to long
+  if lt a 0
+    ret sub 0 a
+  end
+  ret a
+end
+
+fn imin a long b long to long
+  if lt a b
+    ret a
+  end
+  ret b
+end
+
+fn imax a long b long to long
+  if gt a b
+    ret a
+  end
+  ret b
+end
+
+fn isqrt n long to long
+  r = long 0
+  b = long 2048
+  while gt b 0 bound 16
+    t = add r b
+    if le mul t t n
+      r = t
+    end
+    b = shr b 1
+  end
+  ret r
+end
+
+fn hash a long b long to long
+  h = and add mul and a 65535 7919 mul and b 65535 2971 1048575
+  h = and mul xor h shr h 7 2531 1048575
+  ret and shr h 3 127
+end
+
+note Jagged line noise in -64..63, one corner every 24 steps.
+fn noise t long seed long to long
+  i = div t 24
+  k = rem t 24
+  a = hash i seed
+  b = hash add i 1 seed
+  ret sub add a div mul sub b a k 24 64
+end
+
+note Signed distance to the drop. u, v are measured from the centre of its round part.
+fn drop u long v long to long
+  if lt v -152
+    s = sub -152 v
+    s = imin s 330
+    x = iabs sub u div mul s s 1600
+    if lt v -480
+      h = add v 480
+      ret isqrt add mul x x mul h h
+    end
+    ret div sub mul 826 x mul 562 add v 480 1000
+  end
+  ret sub isqrt add mul u u mul v v 270
+end
+
+fn box au long v long x0 long x1 long y0 long y1 long to long
+  dx = imax sub x0 au sub au x1
+  dy = imax sub y0 v sub v y1
+  ret imax dx dy
+end
+
+note Signed distance to the Omega sign, centred at 0,0.
+fn omega u long v long to long
+  au = iabs u
+  rc = isqrt add mul u u mul v v
+  d = sub iabs sub rc 91 21
+  if and gt v 30 lt au 40
+    d = imax d sub 40 au
+  end
+  d = imin d box au v 38 68 58 112
+  d = imin d box au v 38 138 94 126
+  ret d
+end
+
+note One electric arc from the core along the direction (dx,dy)/1000. Returns 0..255.
+fn bolt u long v long dx long dy long seed long to long
+  t = div add mul u dx mul v dy 1000
+  if or lt t 104 gt t 430
+    ret 0
+  end
+  p = div sub mul u dy mul v dx 1000
+  amp = imin sub t 104 56
+  j = div mul noise t seed amp 72
+  j = add j div mul noise mul t 3 add seed 57 imin sub t 104 24 190
+  q = iabs sub p j
+  if gt q 46
+    ret 0
+  end
+  s = div 3600 add mul q q 14
+  fade = imin sub 430 t 150
+  ret imin 255 div mul s fade 150
+end
+
+fn boltx k long to long
+  if eq k 0
+    ret long -940
+  end
+  if eq k 1
+    ret long -766
+  end
+  if eq k 2
+    ret long -500
+  end
+  if eq k 3
+    ret long 174
+  end
+  if eq k 4
+    ret long 866
+  end
+  if eq k 5
+    ret long 966
+  end
+  if eq k 6
+    ret long 574
+  end
+  ret long -122
+end
+
+fn bolty k long to long
+  if eq k 0
+    ret long -342
+  end
+  if eq k 1
+    ret long 643
+  end
+  if eq k 2
+    ret long -866
+  end
+  if eq k 3
+    ret long -985
+  end
+  if eq k 4
+    ret long -500
+  end
+  if eq k 5
+    ret long 259
+  end
+  if eq k 6
+    ret long 819
+  end
+  ret long 993
+end
+
+fn mascot x long y long f long w long to long
+  u = sub x 512
+  v = sub y 610
+  seed = add mul f 131 17
+  d = drop u v
+
+  n = add mul div y 9 114 div x 9
+  bit = and shr w rem n 64 1
+  indot = and and ge rem x 9 2 le rem x 9 6 and ge rem y 9 2 le rem y 9 6
+
+  note The night behind, with the compiler's bits faint in it.
+  r = long 6
+  g = long 8
+  b = long 11
+  if and indot eq bit 1
+    r = add r 4
+    g = add g 9
+    b = add b 24
+  end
+
+  note Feet.
+  fx = sub iabs u 108
+  fy = sub v 278
+  foot = add div mul mul fx fx 100 3844 div mul mul fy fy 100 900
+  if lt foot 100
+    r = add 150 div sub 100 foot 2
+    g = long 4
+    b = long 14
+  end
+
+  if ge d 0
+    halo = div 2600 add d 16
+    r = add r halo
+    g = add g div halo 16
+    b = add b div halo 14
+  end
+
+  cv = sub v 24
+  od = omega u cv
+  rc = isqrt add mul u u mul cv cv
+
+  if lt d 0
+    depth = imin sub 0 d 200
+    r = add 168 div depth 6
+    r = sub r div mul depth depth 620
+    g = long 2
+    b = add 14 div depth 20
+    note The compiler inside: its bits, brighter close to the core.
+    if indot
+      k = div 15000 add rc 40
+      if eq bit 1
+        a = imin 255 mul k 2
+        r = add r div mul sub 60 r a 255
+        g = add g div mul sub 170 g a 255
+        b = add b div mul sub 255 b a 255
+      else
+        r = sub r imin r 14
+      end
+    end
+    if gt d -18
+      rim = add d 18
+      r = add r mul rim 9
+      g = add g mul rim 3
+      b = add b mul rim 2
+    end
+    glow = imin 230 div 2400 add imax od 0 6
+    glow = imax 0 sub glow 34
+    r = add r div mul sub 46 r glow 255
+    g = add g div mul sub 155 g glow 255
+    b = add b div mul sub 255 b glow 255
+  end
+
+  note Electricity, from the core out through the skin.
+  if lt d 26
+    e = long 0
+    k = long 0
+    while lt k 8 bound 8
+      e = imax e bolt u cv boltx k bolty k add seed add k 1
+      k = add k 1
+    end
+    if gt d 0
+      e = div mul e sub 26 d 26
+    end
+    a = imin 255 e
+    r = add r div mul sub 46 r a 255
+    g = add g div mul sub 155 g a 255
+    b = add b div mul sub 255 b a 255
+    if and lt iabs d 7 gt e 60
+      r = add r 80
+      g = add g 80
+      b = add b 150
+    end
+  end
+
+  note The Omega core.
+  if lt od -2
+    r = add 188 div sub 0 od 2
+    g = add 228 div sub 0 od 2
+    b = long 255
+    if gt od -9
+      r = long 46
+      g = long 155
+      b = long 255
+    end
+  else
+    if lt od 2
+      r = div add r 46 2
+      g = div add g 155 2
+      b = div add b 255 2
+    end
+  end
+
+  note A shine on the glass.
+  if lt d -14
+    hx = add u 150
+    hy = add v 54
+    sh = add div mul mul hx hx 100 676 div mul mul hy hy 100 5184
+    if lt sh 100
+      s = sub 100 sh
+      r = add r mul s 2
+      g = add g s
+      b = add b add s div s 4
+    end
+  end
+
+  note The face: two charged eyes and a grin.
+  au = iabs u
+  ex = sub au 80
+  ey = add v 158
+  eye = add div mul mul ex ex 100 1444 div mul mul ey ey 100 2116
+  if lt eye 122
+    r = long 40
+    g = long 0
+    b = long 10
+    if lt eye 100
+      r = long 214
+      g = long 255
+      b = long 120
+      px = sub au 72
+      py = add v 150
+      pp = add mul px px mul py py
+      if lt pp 529
+        r = long 14
+        g = long 4
+        b = long 20
+        if lt pp 144
+          r = long 90
+          g = long 150
+          b = long 0
+        end
+      end
+      gx = sub u 80
+      if lt u 0
+        gx = add u 64
+      end
+      gy = add v 160
+      if lt add mul gx gx mul gy gy 50
+        r = long 255
+        g = long 255
+        b = long 255
+      end
+    end
+  end
+  note A determined brow over each eye.
+  brow = sub add v 214 div sub 130 au 3
+  if and and ge au 44 le au 126 and ge brow -6 le brow 6
+    r = long 40
+    g = long 0
+    b = long 10
+  end
+  my = add v 136
+  mm = isqrt add mul u u mul my my
+  if and and gt v -126 lt d 0 and ge mm 30 le mm 38
+    r = long 40
+    g = long 0
+    b = long 10
+  end
+
+  r = imax 0 imin 255 r
+  g = imax 0 imin 255 g
+  b = imax 0 imin 255 b
+  ret add mul r 65536 add mul g 256 b
+end

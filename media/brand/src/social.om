@@ -1,0 +1,74 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note Social preview card: 1920x960, scaled to 1280x640 by the build.
+
+text t_omega "x86"
+text t_blood ".blood"
+text t_tag "A transformer written in Blood, compiled by "
+text t_omg "Omega."
+text t_stats " A transformer in Blood, matched to NumPy "
+
+fn main to int
+  load_bits
+  init_all_fonts
+  reset_clip
+  set_shear 0 0
+  paint_night 1920 960 long 70 long 46 long 1000 long 3
+  paint_pool 1920 20
+  paint_drip 58 18 330 960
+  paint_drip 150 10 150 960
+  paint_drip 530 12 230 960
+  paint_drip 640 22 180 960
+  paint_drip 790 12 130 960
+  paint_drip 960 9 96 960
+  paint_drip 1080 16 176 960
+  paint_drip 1310 10 118 960
+  paint_drip 1472 15 190 960
+  paint_drip 1660 9 104 960
+  paint_drip 1776 16 150 960
+  paint_drip 1868 13 420 960
+  paint_drop 58 400 11
+  paint_drop 1868 500 10
+
+  set_pen 168 255 0 255
+  add_radial_glow 950 440 340 50
+  set_pen 232 8 28 255
+  add_radial_glow 1540 440 340 66
+  sb_clear
+  sb_str view t_omega
+  w_om = long measure_sbuf F_SLAM_XL
+  sb_clear
+  sb_str view t_blood
+  w_bl = long measure_sbuf F_SLAM_XL
+  tx = sub 1262 div add w_om w_bl 2
+  set_pen 6 8 11 255
+  draw_text F_SLAM_XL view t_omega add tx 9 529 0
+  draw_text F_SLAM_XL view t_blood add add tx w_om 9 529 0
+  set_pen 168 255 0 255
+  draw_text F_SLAM_XL view t_omega tx 520 0
+  set_pen 240 16 36 255
+  draw_text F_SLAM_XL view t_blood add tx w_om 520 0
+  arc tx 604 add tx add w_om w_bl 600 41 16
+
+  sb_clear
+  sb_str view t_tag
+  w_tag = long measure_sbuf F_MONO_HDR
+  sb_clear
+  sb_str view t_omg
+  w_omg = long measure_sbuf F_MONO_HDR
+  qx = sub 1262 div add w_tag w_omg 2
+  set_pen 244 248 251 255
+  draw_text F_MONO_HDR view t_tag qx 696 0
+  set_pen 46 155 255 255
+  draw_text F_MONO_HDR view t_omg add qx w_tag 696 0
+  sb_clear
+  sb_str view t_stats
+  pw = long measure_sbuf F_MONO_HDR
+  set_pen 46 155 255 255
+  fill_rect sub 1262 add div pw 2 12 742 add pw 24 62
+  set_pen 6 8 11 255
+  draw_text F_MONO_HDR view t_stats 1262 785 1
+  emit 1920 960
+  ret 0
+end

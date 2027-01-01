@@ -1,0 +1,62 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Atlas at the direction of Drake Stapleton
+note Section header plates: six frames, 1920x150 each, raw RGB24 on stdout.
+
+text hd0 "RUN IT"
+text hd1 "THE CHECKS"
+text hd2 "WHAT'S IN IT"
+text hd3 "HOW IT WORKS"
+text hd4 "UP NEXT"
+text hd5 "LICENSE"
+
+fn word i long to void
+  sb_clear
+  if eq i 0
+    sb_str view hd0
+  end
+  if eq i 1
+    sb_str view hd1
+  end
+  if eq i 2
+    sb_str view hd2
+  end
+  if eq i 3
+    sb_str view hd3
+  end
+  if eq i 4
+    sb_str view hd4
+  end
+  if eq i 5
+    sb_str view hd5
+  end
+end
+
+fn main to int
+  init_all_fonts
+  for i long 6
+    reset_clip
+    set_shear 0 0
+    clear_fb BG_R BG_G BG_B
+    paint_pool 150 10
+    paint_drip 34 11 112 150
+    paint_drip 78 7 62 150
+    paint_drip 126 9 138 150
+    paint_drip 372 6 44 150
+
+    word i
+    w = long measure_sbuf F_SLAM_LG
+    set_pen 232 8 28 255
+    draw_sbuf F_SLAM_LG 178 134 0
+    word i
+    set_pen 168 255 0 255
+    draw_sbuf F_SLAM_LG 170 127 0
+
+    a = add 216 w
+    set_pen 232 8 28 255
+    fill_rect a 94 sub 1920 a 6
+    arc a 70 1920 70 mul add i 2 31 26
+    emit 1920 150
+  end
+  ret 0
+end
