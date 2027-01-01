@@ -1,6 +1,6 @@
-<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/head-x86-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/head-x86.webp"><img src="media/hub/head-x86.webp" width="100%" alt="x86.blood: A language model on x86-64, compiled by Omega. Its drop hops on a chip."></picture></p>
-
-<p align="center"><a href="https://github.com/drakestapleton/cuda.blood">CUDA</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/AMD.blood">AMD</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Intel.blood">Intel</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Apple.blood">Apple</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/ARM.blood">ARM</a> &nbsp;·&nbsp; <b>x86</b> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/SPIR.blood">SPIR</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/WebGPU.blood">WebGPU</a><br><a href="https://github.com/drakestapleton">All my projects</a></p>
+<p align="center">
+  <img src="media/brand/banner.webp" alt="x86.blood: an electrified blood drop with a blue Omega core. A language model on your CPU, compiled by Omega for x86-64." width="100%">
+</p>
 <p align="center">
   <img src="media/brand/badge-license.png" alt="License: MIT" height="28">
   <a href="https://github.com/drakestapleton/omega-mv"><img src="media/brand/badge-compiler.png" alt="Compiler: Omega 2.1.7" height="28"></a>
@@ -111,3 +111,7 @@ Omega compiles straight to x86-64 machine code. Blood is a small systems languag
 ## License and Attribution
 
 MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The SmolLM2 models are by Hugging Face under the Apache License 2.0 and are downloaded, not included. Intel and AMD are trademarks of their owners. x86.blood is an independent project by Drake Stapleton.
+
+<p align="center"><picture><source media="(prefers-color-scheme: light)" srcset="media/hub/head-x86-light.webp"><source media="(prefers-color-scheme: dark)" srcset="media/hub/head-x86.webp"><img src="media/hub/head-x86.webp" width="100%" alt="x86.blood: A language model on x86-64, compiled by Omega. Its drop hops on a chip."></picture></p>
+
+<p align="center"><a href="https://github.com/drakestapleton/cuda.blood">CUDA</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/AMD.blood">AMD</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Intel.blood">Intel</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/Apple.blood">Apple</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/ARM.blood">ARM</a> &nbsp;·&nbsp; <b>x86</b> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/SPIR.blood">SPIR</a> &nbsp;·&nbsp; <a href="https://github.com/drakestapleton/WebGPU.blood">WebGPU</a><br><a href="https://github.com/drakestapleton">All my projects</a></p>
